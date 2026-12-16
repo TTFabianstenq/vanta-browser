@@ -1,0 +1,8 @@
+{
+  "name": "vanta-site",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@vercel/blob": "^1.1.1"
+  }
+}

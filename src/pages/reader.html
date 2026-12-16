@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https: http: data:; media-src https: http:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Reader view</title>
+  <link rel="stylesheet" href="reader.css">
+</head>
+<body class="theme-dark font-sans">
+  <header class="bar">
+    <button id="exit" class="tb" title="Exit reader view"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg><span>Exit reader</span></button>
+    <div class="tools">
+      <div class="grp">
+        <button id="smaller" class="tb" title="Smaller text">A<sup>−</sup></button>
+        <span id="size" class="val"></span>
+        <button id="bigger" class="tb big" title="Bigger text">A<sup>+</sup></button>
+      </div>
+      <div class="grp">
+        <button data-font="sans" class="tb fnt sans" title="Sans-serif">Aa</button>
+        <button data-font="serif" class="tb fnt serif" title="Serif">Aa</button>
+      </div>
+      <div class="grp">
+        <button data-theme="light" class="dot light" title="Light"></button>
+        <button data-theme="sepia" class="dot sepia" title="Sepia"></button>
+        <button data-theme="dark" class="dot dark" title="Dark"></button>
+      </div>
+    </div>
+  </header>
+  <main id="page">
+    <p class="site" id="site"></p>
+    <h1 id="title"></h1>
+    <p class="meta" id="meta"></p>
+    <article id="content"></article>
+    <p class="foot"><a id="orig" rel="noreferrer">View the original page</a></p>
+  </main>
+  <script src="reader.js"></script>
+</body>
+</html>

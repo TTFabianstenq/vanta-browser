@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanta — a fast, private browser</title>
+<meta name="description" content="Vanta is a fast, private browser for Windows with built-in ad and tracker blocking, fingerprint protection, an apps sidebar and workspaces.">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<style>
+:root{--bg:#0b0b12;--bg2:#12121c;--card:#161624;--line:#262638;--text:#ecebf5;--mute:#9a98b3;--a:#8b6cff;--b:#5d9ff7;--c:#2ed3f0}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.glow{position:absolute;inset:-200px 0 auto;height:760px;pointer-events:none;background:radial-gradient(600px 340px at 30% 20%,rgba(139,108,255,.28),transparent 70%),radial-gradient(520px 320px at 75% 30%,rgba(46,211,240,.18),transparent 70%)}
+nav{position:sticky;top:0;z-index:5;backdrop-filter:blur(14px);background:rgba(11,11,18,.72);border-bottom:1px solid rgba(255,255,255,.05)}
+nav .wrap{display:flex;align-items:center;height:64px;gap:28px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:18px;letter-spacing:.2px}
+.brand img{width:28px;height:28px}
+nav .links{display:flex;gap:22px;margin-left:auto;color:var(--mute);font-size:14.5px}
+nav .links a:hover{color:var(--text)}
+.btn{display:inline-flex;align-items:center;gap:10px;border-radius:12px;font-weight:600;transition:transform .15s,box-shadow .2s,background .2s}
+.btn.primary{background:linear-gradient(135deg,var(--a),var(--b) 55%,var(--c));color:#fff;padding:15px 26px;font-size:16.5px;box-shadow:0 10px 34px -8px rgba(110,120,255,.6)}
+.btn.primary:hover{transform:translateY(-2px);box-shadow:0 16px 40px -8px rgba(110,120,255,.75)}
+.btn.small{padding:9px 16px;font-size:14px}
+.btn.ghost{border:1px solid var(--line);padding:14px 22px;color:var(--text)}
+.btn.ghost:hover{background:var(--card)}
+header{position:relative;padding:88px 0 40px;text-align:center}
+.pill{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line);background:rgba(22,22,36,.7);border-radius:99px;padding:6px 14px;font-size:13px;color:var(--mute)}
+.pill b{color:var(--c);font-weight:600}
+h1{font-size:clamp(40px,6.4vw,72px);line-height:1.04;letter-spacing:-.03em;margin:22px auto 18px;max-width:880px;font-weight:720}
+h1 span{background:linear-gradient(100deg,var(--a),var(--b) 50%,var(--c));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--mute);font-size:19px;max-width:640px;margin:0 auto 34px}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.meta{margin-top:16px;color:var(--mute);font-size:13.5px}
+/* browser mockup */
+.shot{position:relative;margin:64px auto 0;max-width:1000px;border-radius:16px;border:1px solid var(--line);background:#101019;box-shadow:0 40px 120px -30px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.02) inset;overflow:hidden;text-align:left}
+.bar{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;background:#14141f;border-bottom:1px solid var(--line)}
+.tab{height:30px;border-radius:9px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute);min-width:140px}
+.tab.on{background:#1e1e2e;color:var(--text)}
+.tab i{width:12px;height:12px;border-radius:4px;display:block}
+.win{margin-left:auto;display:flex;gap:18px;color:#5d5b75;font-size:13px;padding-right:6px}
+.urlrow{display:flex;align-items:center;gap:10px;height:46px;padding:0 14px;background:#14141f;border-bottom:1px solid var(--line)}
+.url{flex:1;height:30px;border-radius:9px;background:#0d0d15;border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font-size:12.5px;color:var(--mute);gap:8px}
+.url b{color:var(--text);font-weight:500}
+.shield{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;background:rgba(46,211,240,.1);color:var(--c);font-size:12px;font-weight:600}
+.body{display:grid;grid-template-columns:54px 1fr;height:380px}
+.rail{background:#0f0f18;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:12px}
+.rail i{width:32px;height:32px;border-radius:10px;display:block;position:relative}
+.rail i.dot::after{content:"3";position:absolute;right:-5px;top:-5px;background:#ff5a6e;color:#fff;font:700 9px/15px sans-serif;width:15px;height:15px;border-radius:99px;text-align:center;font-style:normal}
+.rail hr{width:22px;border:0;border-top:1px solid var(--line)}
+.page{padding:42px 48px;background:linear-gradient(180deg,#121220,#0e0e17)}
+.page .clock{font-size:56px;font-weight:300;letter-spacing:-.02em}
+.page .sub{color:var(--mute);font-size:14px;margin-bottom:26px}
+.search{height:46px;border-radius:14px;background:#191928;border:1px solid var(--line);max-width:520px;display:flex;align-items:center;padding:0 16px;color:#6e6c88;font-size:14px}
+.tiles{display:flex;gap:16px;margin-top:28px}
+.tiles div{width:64px;height:64px;border-radius:16px;background:#191928;border:1px solid var(--line)}
+/* sections */
+section{padding:110px 0 0}
+.eyebrow{color:var(--c);font-size:13px;font-weight:650;letter-spacing:.14em;text-transform:uppercase}
+h2{font-size:clamp(30px,4vw,44px);letter-spacing:-.02em;line-height:1.12;margin:12px 0 14px;font-weight:700}
+.sect-lead{color:var(--mute);max-width:620px;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:46px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px;transition:border-color .2s,transform .2s}
+.card:hover{border-color:#3a3a58;transform:translateY(-3px)}
+.ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;margin-bottom:18px;background:linear-gradient(135deg,rgba(139,108,255,.22),rgba(46,211,240,.16));border:1px solid rgba(139,108,255,.3)}
+.ic svg{width:21px;height:21px;stroke:#cfc6ff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.card h3{font-size:17.5px;margin-bottom:6px;font-weight:620}
+.card p{color:var(--mute);font-size:14.8px}
+.split{display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center}
+ul.checks{list-style:none;margin-top:24px;display:grid;gap:12px}
+ul.checks li{display:flex;gap:12px;color:#cfcde0}
+ul.checks li::before{content:"✓";flex:none;width:20px;height:20px;margin-top:2px;border-radius:6px;background:linear-gradient(135deg,var(--a),var(--c));color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:30px}
+.stat .row{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
+.stat .row:last-child{border:0}
+.stat .row span{color:var(--mute)}
+.stat .row b{font-weight:600}
+.stat .row b.g{color:#5fe3a1}
+.dl{margin:110px 0 0;border-radius:26px;padding:64px 40px;text-align:center;background:radial-gradient(500px 240px at 50% 0%,rgba(139,108,255,.3),transparent 70%),var(--bg2);border:1px solid var(--line)}
+.dl h2{margin-top:0}
+.dl .sect-lead{margin:0 auto 30px}
+.note{max-width:620px;margin:30px auto 0;text-align:left;background:rgba(255,196,77,.06);border:1px solid rgba(255,196,77,.22);border-radius:14px;padding:16px 18px;font-size:14px;color:#d9cfae}
+.note b{color:#ffd27a}
+.req{display:flex;gap:26px;justify-content:center;flex-wrap:wrap;margin-top:26px;color:var(--mute);font-size:13.5px}
+.req b{color:var(--text);font-weight:600}
+.ss-hint{max-width:560px;margin:10px auto 0;color:var(--mute);font-size:13.5px}
+.ss-hint a{color:#b9a8ff}
+.beta{max-width:680px;margin:28px auto 0;text-align:left;background:rgba(139,108,255,.08);border:1px solid rgba(139,108,255,.3);border-radius:14px;padding:14px 18px;font-size:14px;color:#cfc8f2}
+.beta b{color:#fff}
+.ss{max-width:760px;margin:34px auto 0;text-align:left}
+.ss h3{font-size:19px;margin:0 0 8px}
+.ss-why{color:var(--mute);font-size:14.5px;margin:0 0 18px}
+.ss-steps{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ss-step{position:relative}
+.ss-step p{margin:10px 0 0;font-size:14px;color:var(--mute)}
+.ss-step p b{color:var(--text)}
+.ss-n{position:absolute;top:-10px;left:-10px;width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#8b6cff,#2ed3f0);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center;z-index:1}
+.ss-win{background:#0063b1;color:#fff;border-radius:6px;padding:16px 16px 14px;font-family:"Segoe UI",system-ui,sans-serif;min-height:150px;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.ss-t{font-size:19px;font-weight:300;margin-bottom:8px}
+.ss-b{font-size:12px;line-height:1.45;opacity:.95}
+.ss-more{margin-top:6px;font-size:12px;color:#c7e3ff}
+.ss-btns{margin-top:auto;padding-top:12px;display:flex;gap:8px;justify-content:flex-end}
+.ss-btn{border:2px solid #fff;padding:4px 14px;font-size:12px;font-weight:600}
+.ss-hl{outline:3px solid #ffd27a;outline-offset:3px;border-radius:2px;box-shadow:0 0 0 7px rgba(255,210,122,.25)}
+.ss-check{margin:22px 0 0;font-size:13.5px;color:var(--mute)}
+@media (max-width:640px){.ss-steps{grid-template-columns:1fr}}
+.lead b{color:var(--text)}
+.nodata{display:flex;gap:14px;align-items:flex-start;margin-top:26px;padding:18px 20px;border-radius:16px;background:linear-gradient(135deg,rgba(95,227,161,.1),rgba(46,211,240,.06));border:1px solid rgba(95,227,161,.3)}
+.nodata svg{flex:none;width:26px;height:26px;stroke:#5fe3a1;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;margin-top:2px}
+.nodata b{display:block;color:#fff;font-size:17px;margin-bottom:3px}
+.nodata p{color:#bfe9d4;font-size:14.5px}
+code{font:12.5px Consolas,monospace;background:#0d0d15;border:1px solid var(--line);padding:2px 6px;border-radius:6px;color:#bdb8dc;word-break:break-all}
+.support{margin:40px 0 0;display:flex;align-items:center;gap:22px;flex-wrap:wrap;border-radius:22px;padding:28px 32px;background:linear-gradient(135deg,rgba(255,94,91,.12),rgba(139,108,255,.1));border:1px solid rgba(255,120,140,.25)}
+.sup-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:rgba(255,94,91,.18);flex:none}
+.sup-ic svg{width:26px;height:26px;fill:#ff6f7d;stroke:none}
+.sup-text{flex:1;min-width:240px}
+.sup-text h3{font-size:20px;margin-bottom:4px}
+.sup-text p{color:var(--mute);font-size:15px}
+.btn.kofi{background:#ff5e5b;color:#fff;padding:13px 22px;font-size:15.5px;box-shadow:0 10px 28px -10px rgba(255,94,91,.7)}
+.btn.kofi:hover{transform:translateY(-2px);background:#ff6f6c}
+footer{padding:56px 0 48px;color:#6f6d88;font-size:13.5px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+@media (max-width:860px){.grid{grid-template-columns:1fr 1fr}.split{grid-template-columns:1fr}nav .links{display:none}.body{height:300px}.page{padding:28px}}
+@media (max-width:560px){.grid{grid-template-columns:1fr}.tab:not(.on){display:none}.tiles div{width:48px;height:48px}}
+.log{max-width:820px;margin:40px auto 0;position:relative}.log:before{content:"";position:absolute;left:11px;top:8px;bottom:8px;width:2px;background:linear-gradient(var(--a),var(--line) 40%)}.rel{position:relative;padding:0 0 34px 44px}.rel:before{content:"";position:absolute;left:4px;top:6px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:2px solid var(--line)}.rel.latest:before{border-color:var(--a);box-shadow:0 0 0 5px rgba(139,108,255,.18)}.rel-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;margin-bottom:10px}.rel-h h3{font-size:20px;font-weight:650}.rel-h .when{color:var(--mute);font-size:13.5px}.tag{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:99px;background:rgba(139,108,255,.16);color:#c9bbff;border:1px solid rgba(139,108,255,.35)}.rel .card{padding:20px 24px}.rel .card:hover{transform:none}.rel ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}.rel li{position:relative;padding-left:78px;color:var(--mute);font-size:14.8px;line-height:1.5}.rel li b{color:var(--text);font-weight:600}.k{position:absolute;left:0;top:2px;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 0;width:64px;text-align:center;border-radius:6px}.k.new{background:rgba(46,211,240,.12);color:#7fe3f5}.k.fix{background:rgba(255,170,80,.12);color:#ffc583}.k.better{background:rgba(139,108,255,.14);color:#c9bbff}@media(max-width:600px){.rel li{padding-left:0;padding-top:22px}}</style>
+</head>
+<body>
+<div class="glow"></div>
+<nav><div class="wrap">
+  <a class="brand" href="#"><img src="/logo.svg" alt="">Vanta</a>
+  <div class="links"><a href="#privacy">Privacy</a><a href="#features">Features</a><a href="#changelog">Changelog</a><a href="#download">Download</a></div>
+  <a class="btn primary small" href="https://atn4t3vocjbbjebl.public.blob.vercel-storage.com/releases/Vanta-Setup-0.9.4-beta.exe" download>Download</a>
+</div></nav>
+
+<header><div class="wrap">
+  <div class="pill"><b>Beta</b> Free for Windows. Try it and tell us what you think</div>
+  <h1>The browser that <span>works for you</span>, not for advertisers.</h1>
+  <p class="lead">Vanta blocks ads and trackers, resists fingerprinting and keeps your apps and accounts organised — all in a browser that's fast and yours to shape. And it collects <b>none</b> of your data.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://atn4t3vocjbbjebl.public.blob.vercel-storage.com/releases/Vanta-Setup-0.9.4-beta.exe" download>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+      Download for Windows
+    </a>
+    <a class="btn ghost" href="#features">See what's inside</a>
+  </div>
+  <p class="meta">Beta · 120 MB · Windows 10 & 11 (64-bit)</p>
+  <p class="ss-hint">Windows may say “Windows protected your PC” when you install. That’s expected for a new app: click <b>More info</b>, then <b>Run anyway</b>. <a href="#smartscreen">Why?</a></p>
+
+  <div class="shot" aria-hidden="true">
+    <div class="bar">
+      <div class="tab on"><i style="background:linear-gradient(135deg,#8b6cff,#2ed3f0)"></i>New tab</div>
+      <div class="tab"><i style="background:#e5534b"></i>Inbox (3)</div>
+      <div class="tab"><i style="background:#3fb950"></i>Docs</div>
+      <div class="win"><span>—</span><span>☐</span><span>✕</span></div>
+    </div>
+    <div class="urlrow">
+      <span style="color:#5d5b75;font-size:14px">← → ⟳</span>
+      <div class="url">🔒 <b>Search or enter address</b></div>
+      <div class="shield">🛡 27 blocked</div>
+    </div>
+    <div class="body">
+      <div class="rail">
+        <i style="background:linear-gradient(135deg,#8b6cff,#5d9ff7)"></i><hr>
+        <i class="dot" style="background:#e5534b"></i>
+        <i style="background:#5865f2"></i>
+        <i style="background:#25d366"></i>
+        <i style="background:#1db954"></i>
+      </div>
+      <div class="page">
+        <div class="clock">9:41</div>
+        <div class="sub">Good evening — 1,204 trackers blocked this week</div>
+        <div class="search">Search privately…</div>
+        <div class="tiles"><div></div><div></div><div></div><div></div><div></div></div>
+      </div>
+    </div>
+  </div>
+</div></header>
+
+<section id="privacy"><div class="wrap split">
+  <div>
+    <div class="eyebrow">Private by default</div>
+    <h2>Nothing to set up. Protection starts on the first page.</h2>
+    <p class="sect-lead">Vanta ships with its shields up. There's no account to create, no telemetry to switch off and no data sent home.</p>
+    <ul class="checks">
+      <li>Ads, trackers and cookie banners blocked with filter lists that update automatically</li>
+      <li>Fingerprint protection that adds noise to canvas, audio and WebGL readings</li>
+      <li>Secure DNS (DNS over HTTPS) and HTTPS upgrades</li>
+      <li>Private windows that leave nothing behind</li>
+    </ul>
+    <div class="nodata"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><div><b>Vanta collects none of your data.</b><p>No analytics, no telemetry, no account and no record of what you browse. Your history, passwords and settings stay on your PC. The only thing that ever reaches us is feedback you choose to send.</p></div></div>
+  </div>
+  <div class="stat">
+    <div class="row"><span>Ads & trackers</span><b class="g">Blocked</b></div>
+    <div class="row"><span>Fingerprinting</span><b class="g">Randomised</b></div>
+    <div class="row"><span>Third-party cookies</span><b class="g">Blocked</b></div>
+    <div class="row"><span>Data collected</span><b class="g">None</b></div>
+    <div class="row"><span>Telemetry</span><b class="g">None</b></div>
+    <div class="row"><span>Account required</span><b>No</b></div>
+  </div>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <div class="eyebrow">Features</div>
+  <h2>Everything you need, built in.</h2>
+  <p class="sect-lead">No pile of add-ons required. Vanta does the everyday things well, and gets out of your way.</p>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="18" rx="2"/><path d="M13 5h8M13 12h8M13 19h8"/></svg></div><h3>Apps sidebar</h3><p>Pin Gmail, Slack, WhatsApp, Discord and more to a sidebar, with unread badges and separate sign-ins per app.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="7" rx="2"/><rect x="3" y="13" width="8" height="7" rx="2"/><rect x="13" y="13" width="8" height="7" rx="2"/></svg></div><h3>Workspaces</h3><p>Keep work, school and personal tabs apart, and switch between them with Ctrl+Shift+1–9.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5z"/></svg></div><h3>Shields</h3><p>See exactly what was blocked on each site and turn protection off for one site in one click.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h3>Password manager</h3><p>Saves and fills your sign-ins, encrypted on your device with Windows' own protection.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M10 3h4v4h3a2 2 0 0 1 2 2v3h-4v4h4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3h4v-4H3V9a2 2 0 0 1 2-2h5z"/></svg></div><h3>Chrome extensions</h3><p>Install extensions straight from the Chrome Web Store, or load your own from a folder, .crx or .zip file.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="10" r="1"/></svg></div><h3>Make it yours</h3><p>Accent colours, fonts, tab layout, vertical tabs, custom CSS and a dark DevTools theme.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="9"/></svg></div><h3>Bring your stuff</h3><p>Import bookmarks, history and passwords from Chrome, Edge, Brave or Firefox in a minute.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 6 4.5"/></svg></div><h3>Profiles</h3><p>Separate profiles with their own history, cookies and extensions — each in its own window.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div><h3>Fast and light</h3><p>Tabs you aren't using go to sleep to save memory, and the command palette (Ctrl+K) is always one keystroke away.</p></div>
+  </div>
+</div></section>
+
+<section id="changelog"><div class="wrap">
+  <div class="eyebrow">Changelog</div>
+  <h2>What's new in Vanta.</h2>
+  <p class="sect-lead">Every update, in plain words. Vanta updates itself in the background, so you get these automatically.</p>
+  <div class="log">
+    <div class="rel latest">
+      <div class="rel-h"><h3>Update</h3><span class="tag">Latest</span><span class="when">December 2026</span></div>
+      <div class="card"><ul>
+        <li><span class="k new">New</span><b>Safety check</b> in Settings: one click checks your passwords and protection settings, and offers to fix what it finds.</li>
+        <li><span class="k new">New</span><b>Breached password alerts</b>: Vanta checks your saved passwords against known data breaches. Your passwords never leave your PC.</li>
+        <li><span class="k new">New</span><b>Reused password warning</b> when you type a password you already use on another site.</li>
+        <li><span class="k new">New</span><b>Fake site warning</b>: Vanta stops you before you open a lookalike of a site you use, like a bank address with one letter swapped.</li>
+        <li><span class="k new">New</span><b>Lock private tabs</b> with Windows Hello.</li>
+        <li><span class="k new">New</span><b>Turn off JavaScript</b> for any site from the site panel.</li>
+        <li><span class="k new">New</span><b>Profile pictures</b>: give each profile its own picture. It shows on the toolbar and in the profile switcher.</li>
+        <li><span class="k new">New</span><b>Keyboard shortcuts for extensions</b>, plus a clear list of what each extension can access and a “Check for updates” button.</li>
+        <li><span class="k better">Better</span><b>Blocks hidden trackers</b> that pretend to be part of the site you’re on.</li>
+        <li><span class="k better">Better</span><b>Updates are signed</b>, so Vanta only installs updates that really come from us.</li>
+        <li><span class="k better">Better</span><b>Uses less disk space</b>: the web cache is capped at 500 MB and old update files are cleaned up.</li>
+      </ul></div>
+    </div>
+    <div class="rel">
+      <div class="rel-h"><h3>Update</h3><span class="when">December 2026</span></div>
+      <div class="card"><ul>
+        <li><span class="k fix">Fixed</span><b>YouTube videos stuck on a black screen</b> with Shields on. Videos now usually start within a few seconds, with no ads.</li>
+        <li><span class="k fix">Fixed</span><b>YouTube Shorts</b> play straight away and scroll smoothly with Shields on.</li>
+        <li><span class="k fix">Fixed</span><b>“Continue with Google”</b> on sites like TikTok no longer gets stuck after you pick your account.</li>
+        <li><span class="k new">New</span><b>Customize your new tab</b>: a button on the new tab page to change the wallpaper, upload your own photo, darken it, and pick a theme and colors.</li>
+        <li><span class="k new">New</span><b>Add your own extensions</b>: load an extension that isn’t on the Chrome Web Store from a folder, a .crx or a .zip file. Vanta shows what it can access before adding it.</li>
+        <li><span class="k better">Better</span><b>Cookie pop-ups</b> on YouTube and Google are answered with “Reject all” for you.</li>
+        <li><span class="k better">Better</span>The aurora wallpaper can now stay still instead of disappearing when you turn its animation off.</li>
+      </ul></div>
+    </div>
+    <div class="rel">
+      <div class="rel-h"><h3>Update</h3><span class="when">December 2026</span></div>
+      <div class="card"><ul>
+        <li><span class="k new">New</span><b>A redesigned downloads panel</b> with progress, speed and time left, plus pause, resume, cancel, open and show in folder.</li>
+      </ul></div>
+    </div>
+    <div class="rel">
+      <div class="rel-h"><h3>Update</h3><span class="when">December 2026</span></div>
+      <div class="card"><ul>
+        <li><span class="k new">New</span><b>Support Vanta</b> in the ⋮ menu.</li>
+      </ul></div>
+    </div>
+    <div class="rel">
+      <div class="rel-h"><h3>Update</h3><span class="when">December 2026</span></div>
+      <div class="card"><ul>
+        <li><span class="k new">New</span><b>First public beta.</b> Ad and tracker blocking, fingerprint protection, a password manager, Chrome extensions, profiles, workspaces and the apps sidebar.</li>
+        <li><span class="k new">New</span><b>Built-in VPN</b> with a server list, plus site controls on the lock icon, scam and malware warnings, antivirus checks on downloads, reader view and forget-sites-on-close.</li>
+        <li><span class="k new">New</span><b>Ask before downloads and permissions</b>, automatic updates, and <b>⋮ › Send feedback</b>.</li>
+      </ul></div>
+    </div>
+  </div>
+</div></section>
+<div class="wrap"><div class="dl" id="download">
+  <h2>Get Vanta for Windows</h2>
+  <p class="sect-lead">Free. No account. Installs in under a minute, and you choose where it goes.</p>
+  <a class="btn primary" href="https://atn4t3vocjbbjebl.public.blob.vercel-storage.com/releases/Vanta-Setup-0.9.4-beta.exe" download>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+    Download Vanta Beta
+  </a>
+  <div class="req"><span><b>Version</b> Beta</span><span><b>Size</b> 120 MB</span><span><b>Needs</b> Windows 10 or 11, 64-bit</span></div>
+  <div class="beta"><b>This is a beta.</b> Vanta works well day to day, but you may run into rough edges. Found a bug or have an idea? Open the <b>⋮</b> menu in Vanta and choose <b>Send feedback</b>.</div>
+
+  <div class="ss" id="smartscreen">
+    <h3>“Windows protected your PC”? Here’s how to install</h3>
+    <p class="ss-why">Windows SmartScreen shows this for apps it hasn’t seen many people download yet, and for apps that aren’t code-signed. Vanta is new and not signed yet, so you’ll likely see it. It doesn’t mean a virus was found.</p>
+    <div class="ss-steps">
+      <div class="ss-step">
+        <span class="ss-n">1</span>
+        <div class="ss-win"><div class="ss-t">Windows protected your PC</div><div class="ss-b">Windows SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</div><div class="ss-more"><span class="ss-hl">More info</span></div><div class="ss-btns"><span class="ss-btn">Don’t run</span></div></div>
+        <p>Click <b>More info</b></p>
+      </div>
+      <div class="ss-step">
+        <span class="ss-n">2</span>
+        <div class="ss-win"><div class="ss-t">Windows protected your PC</div><div class="ss-b">App: Vanta Setup<br>Publisher: Unknown publisher</div><div class="ss-btns"><span class="ss-btn ss-hl">Run anyway</span><span class="ss-btn">Don’t run</span></div></div>
+        <p>Click <b>Run anyway</b></p>
+      </div>
+    </div>
+    <p class="ss-check">Want to be sure the file is genuine? Vanta is open source (MIT), and you can compare the installer’s SHA-256 checksum. In PowerShell, run <code>Get-FileHash .\Vanta-Setup-*.exe</code> and check it matches:<br><code>40030272EA7C4BBDB4A6E23699A1107319442DFB23F2E9E5EEE6C583F573C77F</code></p>
+  </div>
+</div></div>
+
+<div class="wrap"><footer>
+  <span>© 2026 The Vanta Authors. Open source under the MIT License. Built on Chromium.</span>
+  <span>Made for people who'd rather not be the product.</span>
+</footer></div>
+</body>
+</html>
