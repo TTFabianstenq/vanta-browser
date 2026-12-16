@@ -1383,6 +1383,9 @@ function lookalikeFor(url) {
 // (it checks files itself as they're saved), Vanta says which one protects you and notices removed files.
 let avInfo = { checked: false, defender: false, other: '', exe: '' };
 let avReady = null;
+// Which antivirus is on is asked of Windows (through PowerShell) only when it's first needed: a download
+// to check, Safety check or Settings, not at every start.
+const ensureAntivirus = () => avReady || initAntivirus();
 function initAntivirus() {
   avReady = safety.antivirusProducts().catch(() => []).then((list) => {
     const on = list.filter((p) => p.on);
@@ -1394,7 +1397,7 @@ function initAntivirus() {
 }
 async function scanDownload(d) {
   if (!settings().scanDownloads || !d.path) return;
-  if (avReady) await avReady;
+  await ensureAntivirus();
   const toast = (m) => { if (ui && !ui.isDestroyed()) ui.send('ui:toast', m); };
   if (!fs.existsSync(d.path)) { d.scan = 'removed'; pushStateSoon(); toast(`${d.name} was removed by ${avInfo.other || 'your antivirus'}.`); return; }
   if (avInfo.defender && avInfo.exe) {
@@ -1995,9 +1998,15 @@ function createWindow() {
   });
   if (b.maximized) win.maximize();
   ui = win.webContents;
+  ui.on('render-process-gone', (_e, d) => { if (!windowShown) windowCantDraw(`the window’s page stopped (${d.reason})`); });
   ui.loadFile(path.join(__dirname, 'ui', 'index.html'));
   ui.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
-  win.once('ready-to-show', () => win.show());
+  // Shown when it has drawn; if that never happens (graphics problems), shown anyway after 6 seconds so
+  // Vanta is never left running invisibly.
+  const showNow = () => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); };
+  win.once('show', () => { windowShown = true; startStep('window shown'); try { fs.rmSync(STARTUP_REPORT, { force: true }); } catch { /* ignore */ } });
+  if (process.env.VANTA_TEST_STARTUP !== 'nopaint') win.once('ready-to-show', showNow);
+  setTimeout(() => { if (!windowShown) { startStep('not drawn after 6 s: shown anyway'); showNow(); } }, 6000);
   win.on('resize', () => layout());
   win.on('enter-full-screen', () => layout());
   win.on('leave-full-screen', () => layout());
@@ -2033,7 +2042,8 @@ function createWindow() {
   overlay.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   // Keep the window title as Vanta (— profile name), not the UI page's <title>.
   win.on('page-title-updated', (e) => e.preventDefault());
-  win.on('focus', () => { win.flashFrame(false); refreshDefaultBrowser(); });
+  // Back from Windows' Default apps page: see whether Vanta is now the default (only in that window of time).
+  win.on('focus', () => { win.flashFrame(false); if (Date.now() < defaultCheckUntil) refreshDefaultBrowser(true); });
 }
 
 function createTab(url = NEWTAB, opts = {}) {
@@ -4668,6 +4678,7 @@ async function screenshotPage(tab) {
 
 function settingsSnapshot() {
   refreshDefaultBrowser();
+  ensureAntivirus();
   return {
     settings: settings(),
     theme: theme(),
@@ -4785,7 +4796,7 @@ async function safetyCheck() {
   if (off.length) add('protections', 'warn', 'Some protections are off', `${off.join(', ')}.${down ? ` Shields are also down on ${down} site${down === 1 ? '' : 's'}.` : ''}`, { action: 'safetyFixShields', label: 'Turn them on' });
   else add('protections', 'ok', 'All protections are on', `Ad and tracker blocking, dangerous-site and lookalike warnings, HTTPS-Only, secure DNS and more.${down ? ` Shields are down on ${down} site${down === 1 ? '' : 's'} you chose.` : ''}`);
   // 6. Antivirus
-  if (avReady) await avReady;
+  await ensureAntivirus();
   if (avInfo.defender || avInfo.other) add('antivirus', 'ok', 'Antivirus', `${avInfo.defender ? 'Windows Defender' : avInfo.other} protects your PC${settings().scanDownloads ? ' and checks your downloads' : ''}.`);
   else if (avInfo.checked) add('antivirus', 'bad', 'No antivirus found', 'Turn on Windows Defender in Windows Security, so downloads and files are checked for malware.', { action: 'openWindowsSecurity', label: 'Open Windows Security' });
   // 7. Windows Hello
@@ -5368,6 +5379,11 @@ function startSleepTimer() {
 // Web page cache: at most 500 MB per profile (Chromium's own limit grows with your free disk space and can
 // reach many GB). Pages still load from cache; the oldest entries are dropped first.
 app.commandLine.appendSwitch('disk-cache-size', String(500 * 1024 * 1024));
+// Compatibility mode: graphics acceleration off, for PCs whose graphics driver can't draw Vanta's window
+// (seen on older Windows 10 PCs). Turned on automatically when the window can't be drawn, and remembered.
+const COMPAT_FILE = path.join(PROFILE_BASE, 'compatibility-mode');
+const compatMode = process.argv.includes('--vanta-compat') || fs.existsSync(COMPAT_FILE);
+if (compatMode) app.disableHardwareAcceleration();
 try {
   const early = JSON.parse(fs.readFileSync(DATA_FILE(), 'utf8').replace(/^﻿/, ''));
   if (early && early.settings && early.settings.forceDark === true) app.commandLine.appendSwitch('enable-features', 'WebContentsForceDark');
@@ -5712,8 +5728,14 @@ function launchTargets(argv) {
 // Windows doesn't let apps make themselves the default; the installer registers Vanta as a browser
 // and this opens Windows' own Default apps page on Vanta, where you confirm with one click.
 let defaultBrowserCached = false;
+let defaultCheckedAt = 0;
+let defaultCheckUntil = 0; // after opening Windows' Default apps page, check again when Vanta is focused
 const DEFAULT_ASKED_FILE = () => path.join(PROFILE_BASE, 'default-browser-asked');
-function refreshDefaultBrowser() {
+// Asked only when the answer is shown (Settings), at most every 30 seconds unless forced: each check runs
+// Windows' reg.exe, and doing that constantly looks suspicious to antivirus scanners.
+function refreshDefaultBrowser(force) {
+  if (!force && Date.now() - defaultCheckedAt < 30000) return;
+  defaultCheckedAt = Date.now();
   isDefaultBrowser().then((v) => {
     if (v === defaultBrowserCached) return;
     defaultBrowserCached = v;
@@ -5728,6 +5750,7 @@ function isDefaultBrowser() {
   });
 }
 function openDefaultAppsSettings() {
+  defaultCheckUntil = Date.now() + 10 * 60 * 1000;
   if (process.platform === 'win32') shell.openExternal('ms-settings:defaultapps?registeredAppUser=Vanta').catch(() => shell.openExternal('ms-settings:defaultapps').catch(() => {}));
   else app.setAsDefaultProtocolClient('https');
 }
@@ -5786,19 +5809,93 @@ async function askPinOnce() {
   await showPinHowTo(win, true);
 }
 
+// ── Starting up: never fail silently ──────────────────────────────
+// If anything stops the window from appearing (an error, a step that hangs, a graphics driver that can't
+// draw it), Vanta says so instead of running invisibly, and saves a short report (no browsing data) to
+// startup-problem.txt in its data folder.
+const STARTUP_REPORT = path.join(PROFILE_BASE, 'startup-problem.txt');
+const startT0 = Date.now();
+const startLog = [];
+const startStep = (s) => { if (startLog.length < 60) startLog.push(`${((Date.now() - startT0) / 1000).toFixed(1)}s  ${s}`); };
+let windowShown = false;
+let startupDialogOpen = false;
+let gpuCrashes = 0;
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} took longer than ${ms / 1000} s`)), ms))]);
+function writeStartupReport(reason) {
+  try {
+    fs.writeFileSync(STARTUP_REPORT, [
+      `Vanta ${app.getVersion()} on Windows ${process.getSystemVersion()} (${process.arch})${compatMode ? ', compatibility mode' : ''}`,
+      `Problem: ${reason}`, '', ...startLog, '',
+    ].join('\r\n'));
+  } catch { /* ignore */ }
+}
+function relaunchCompat() {
+  try { fs.writeFileSync(COMPAT_FILE, 'Graphics acceleration is off because Vanta could not draw its window with it on. Delete this file to turn it back on.'); } catch { /* ignore */ }
+  const args = process.argv.slice(1).filter((a) => !/^https?:/i.test(a) && !a.startsWith('--inspect') && a !== '--vanta-compat');
+  app.relaunch({ args: [...args, '--vanta-compat'] });
+  app.exit(0);
+}
+// The window can't be drawn (graphics driver): restart once in compatibility mode, which usually fixes it.
+function windowCantDraw(reason) {
+  if (windowShown) return;
+  startStep(`window problem: ${reason}`);
+  writeStartupReport(reason);
+  if (!compatMode) return relaunchCompat();
+  startupProblem(`Vanta’s window couldn’t be drawn (${reason}), even with graphics acceleration off.`);
+}
+async function startupProblem(reason, { waiting = false } = {}) {
+  if (startupDialogOpen || (windowShown && waiting)) return;
+  startupDialogOpen = true;
+  startStep(`problem: ${reason}`);
+  writeStartupReport(reason);
+  const buttons = waiting ? ['Keep waiting', 'Restart Vanta', 'Close Vanta', 'Show report'] : ['Close Vanta', 'Restart Vanta', 'Show report'];
+  for (;;) {
+    let r = 0;
+    try {
+      r = (await dialog.showMessageBox({
+        type: waiting ? 'warning' : 'error', title: 'Vanta', noLink: true, buttons, defaultId: 0, cancelId: 0,
+        message: waiting ? 'Vanta is taking a long time to open' : 'Vanta couldn’t start',
+        detail: `${reason}\n\nA short report (no browsing data) was saved to:\n${STARTUP_REPORT}`,
+      })).response;
+    } catch { r = buttons.indexOf('Close Vanta'); }
+    const pick = buttons[r];
+    if (pick === 'Show report') { shell.showItemInFolder(STARTUP_REPORT); continue; }
+    if (pick === 'Close Vanta') app.exit(1);
+    else if (pick === 'Restart Vanta') { app.relaunch(); app.exit(0); }
+    break;
+  }
+  startupDialogOpen = false;
+}
+process.on('uncaughtException', (e) => {
+  console.error(e);
+  if (!windowShown) startupProblem(`Error: ${e && e.message}`);
+});
+app.on('child-process-gone', (_e, d) => {
+  if (d.type !== 'GPU' || d.reason === 'clean-exit' || windowShown) return;
+  startStep(`graphics process stopped (${d.reason}, code ${d.exitCode})`);
+  if (++gpuCrashes >= 2) windowCantDraw('the graphics process kept crashing');
+});
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   finishPendingWipe(); // before anything opens the data folder
   app.on('second-instance', (_e, argv) => {
-    if (!win) return;
+    // Clicked again while this Vanta is still starting (or stuck): say so instead of doing nothing.
+    if (!win || !windowShown) { startupProblem('Vanta started but its window hasn’t appeared yet.', { waiting: true }); return; }
     if (win.isMinimized()) win.restore();
     win.focus();
     for (const url of launchTargets(argv)) createTab(url);
   });
 
   app.whenReady().then(async () => {
+    startStep('ready');
+    // Still no window after 25 seconds: say so (the user can keep waiting, restart or close).
+    setTimeout(() => { if (!windowShown) startupProblem('Vanta started but its window hasn’t appeared after 25 seconds.', { waiting: true }); }, 25000).unref();
+    try {
     loadData();
+    startStep('data loaded');
+    if (process.env.VANTA_TEST_STARTUP === 'throw') throw new Error('test startup error');
     applySecureDns();
     try { fs.writeFileSync(RUN_FILE(PROFILE_ID), String(process.pid)); } catch { /* ignore */ }
     app.on('will-quit', () => { try { fs.unlinkSync(RUN_FILE(PROFILE_ID)); } catch { /* ignore */ } });
@@ -5816,15 +5913,22 @@ if (!app.requestSingleInstanceLock()) {
       // see popupWindowRules. Tabs keep their own handler, so their popups stay linked to the page.
     });
     initThreats().catch((e) => debug('threat lists', e.message));
-    initAntivirus();
     setTimeout(() => forgetSweep().catch(() => {}), 6000);
     setTimeout(breachAutoCheck, 90000); setInterval(breachAutoCheck, 6 * 3600 * 1000).unref();
-    await vpnApply().catch((e) => { proxyConfig = vpnCurrent() ? KILL_PROXY : proxyConfig; debug('vpn', e.message); });
+    // Never wait forever on the VPN before showing the window; if it isn't ready, browsing is blocked
+    // (kill switch) until it is, as when it drops.
+    const vpnStart = vpnApply();
+    await withTimeout(process.env.VANTA_TEST_STARTUP === 'hang' ? new Promise(() => {}) : vpnStart, 8000, 'Starting the VPN')
+      .catch((e) => { proxyConfig = vpnCurrent() ? KILL_PROXY : proxyConfig; startStep(e.message); debug('vpn', e.message); });
+    startStep('vpn ready');
     loadBlockerNow(); // before any session or tab, so the first page is already protected
+    startStep('blocker ready');
     tabSes = hardenSession(session.fromPartition('persist:vanta'));
     setupExtensions();
+    startStep('extensions ready');
     wireIpc();
     createWindow();
+    startStep('window created');
     const argUrls = launchTargets(process.argv);
     const restore = settings().restoreSession ? (data.session || []).filter((s) => s.url && !s.url.startsWith('vanta://error')) : [];
     if (restore.length) {
@@ -5845,6 +5949,10 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater();
     // Asked once each, one after the other: default browser, then pinning to the taskbar.
     setTimeout(() => { askDefaultBrowserOnce().catch((e) => debug('default browser', e.message)).then(() => askPinOnce()).catch((e) => debug('taskbar pin', e.message)); }, 2500);
+    } catch (e) {
+      console.error(e);
+      startupProblem(`Error while starting: ${e && e.message}`);
+    }
   });
 
   app.on('window-all-closed', () => app.quit());
