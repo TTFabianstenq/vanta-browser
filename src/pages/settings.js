@@ -404,6 +404,14 @@ function sections() {
         { title: 'Bookmarks', rows: [
           custom('Export bookmarks', 'Saves an HTML file that any browser can import.', () => '<button class="btn" data-action="exportBookmarks">Export…</button>', { keywords: 'backup' }),
         ] },
+        { title: 'Your data', rows: [
+          custom('Export my data', 'Saves a folder with everything Vanta keeps about you in this profile: settings, bookmarks, history, open tabs, site permissions, VPN servers and more, in files you can open. Saved passwords only if you choose.',
+            () => '<button class="btn" data-action="exportAllData">Export…</button>', { keywords: 'export download copy backup gdpr data portability takeout' }),
+          custom('Delete all my data', 'Deletes everything Vanta keeps on this PC: bookmarks, history, passwords, cookies, extensions and settings. Vanta restarts to finish. This can’t be undone.',
+            () => '<button class="btn danger" data-action="deleteAllData">Delete…</button>', { keywords: 'delete erase wipe remove forget reset all data gdpr account' }),
+          custom('Privacy policy', 'What Vanta collects (nothing about your browsing), what it connects to, and your rights.',
+            () => '<button class="btn" data-action="openPrivacy">Read it</button>', { keywords: 'privacy policy gdpr legal data rights' }),
+        ] },
         { title: 'Free up space', rows: [
           custom('Clear Bloat', `Frees space taken by cached files Vanta can download again, like images, scripts and sites’ offline copies. Your tabs, logins, history, passwords, bookmarks and settings stay. ${S.bloat && typeof S.bloat.bytes === 'number' ? `Using ${fmtBytes(S.bloat.bytes)} right now.` : 'Measuring…'}`,
             () => '<button class="btn primary" data-action="clearBloat">Clear Bloat</button>', { keywords: 'clear bloat cache space disk appdata storage clean free up size' }),
@@ -445,6 +453,8 @@ function sections() {
           </div>`, { block: true, keywords: 'statistics' }),
           custom('Support Vanta', 'Vanta is free, has no ads and doesn’t sell your data. If you like it, you can buy the people who make it a coffee on Ko-fi. It’s completely optional.',
             () => '<div class="btns"><button class="btn primary" data-action="openSupport">Support on Ko-fi</button></div>', { keywords: 'donate donation support kofi ko-fi tip money coffee' }),
+          custom('Privacy policy', 'Vanta collects none of your data. Read exactly what it stores on your PC, what it connects to, and how to export or delete it.',
+            () => '<button class="btn" data-action="openPrivacy">Read it</button>', { keywords: 'privacy policy gdpr legal data' }),
           custom('Version', `<span class="mono">Vanta Beta · Chromium ${esc(S.versions.chrome)} · Electron ${esc(S.versions.electron)} · Node ${esc(S.versions.node)}</span>`, () => ''),
           custom('Copyright & license', 'Copyright © 2026 The Vanta Authors. Vanta is free, open-source software under the MIT License: anyone can read, check and change its code. Built on Chromium and Electron, which have their own open-source licenses (in Vanta’s install folder).',
             () => `<div class="btns">${S.license ? '<button class="btn" id="show-license">View license</button>' : ''}<button class="btn" data-action="openThirdParty">Other licenses</button></div>`, { keywords: 'license mit copyright open source legal' }),
@@ -839,6 +849,8 @@ main.addEventListener('click', async (e) => {
     else if (name === 'resetLook' && r) toast('Look reset to default');
     else if (name === 'profileOpen' && r) toast('Opening that profile in its own window…');
     else if (name === 'profileDelete' && r && r.ok) toast('Profile deleted');
+    else if (name === 'exportAllData' && r && r.ok) toast(r.passwords ? 'Your data was exported, with your passwords. Keep that folder safe.' : r.passwordsFailed ? 'Your data was exported, but your saved passwords couldn’t be opened, so they aren’t in it.' : 'Your data was exported');
+    else if (name === 'deleteAllData' && r && r.ok) toast('Restarting Vanta to delete your data…');
     else if (name === 'extCheckUpdates') { act.textContent = 'Check for updates'; if (r) toast(r.error || r.message); }
     else if (r && r.error) toast(r.error);
     else if (r && ACTION_TOASTS[name]) toast(ACTION_TOASTS[name]);

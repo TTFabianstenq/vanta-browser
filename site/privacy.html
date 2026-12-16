@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy — Vanta</title>
+<meta name="description" content="Vanta's privacy policy: what the browser stores on your PC, what it connects to, the feedback you can send us, and how to export or delete your data.">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<style>
+:root{--bg:#0b0b12;--card:#161624;--line:#262638;--text:#ecebf5;--mute:#9a98b3;--a:#8b6cff;--c:#2ed3f0}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:16px/1.7 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#b9a8ff}
+nav{position:sticky;top:0;z-index:5;backdrop-filter:blur(14px);background:rgba(11,11,18,.8);border-bottom:1px solid rgba(255,255,255,.05)}
+nav .in{max-width:860px;margin:0 auto;padding:0 24px;display:flex;align-items:center;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:18px;color:var(--text);text-decoration:none}
+.brand img{width:26px;height:26px}
+nav .back{margin-left:auto;color:var(--mute);font-size:14.5px;text-decoration:none}
+nav .back:hover{color:var(--text)}
+main{max-width:860px;margin:0 auto;padding:56px 24px 40px}
+h1{font-size:clamp(34px,5vw,48px);letter-spacing:-.02em;line-height:1.1;font-weight:720}
+.updated{color:var(--mute);margin:10px 0 34px;font-size:14.5px}
+h2{font-size:23px;margin:46px 0 12px;letter-spacing:-.01em}
+h3{font-size:17px;margin:22px 0 6px}
+p,li{color:#cfcde0}
+p+p{margin-top:12px}
+ul{margin:10px 0 0 22px;display:grid;gap:6px}
+b,strong{color:var(--text)}
+code{font:13px Consolas,monospace;background:#0d0d15;border:1px solid var(--line);padding:1px 6px;border-radius:6px;color:#bdb8dc;word-break:break-word}
+.short{background:linear-gradient(135deg,rgba(95,227,161,.1),rgba(46,211,240,.06));border:1px solid rgba(95,227,161,.3);border-radius:16px;padding:20px 24px}
+.short ul{margin-left:18px}
+.tbl{width:100%;border-collapse:collapse;margin-top:14px;font-size:14.8px}
+.tbl th,.tbl td{text-align:left;vertical-align:top;padding:11px 12px;border-bottom:1px solid var(--line)}
+.tbl th{color:var(--mute);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+.tbl td{color:#cfcde0}
+.tbl td:first-child{color:var(--text);font-weight:600;width:26%}
+.wrapt{overflow-x:auto}
+footer{max-width:860px;margin:0 auto;padding:30px 24px 48px;color:#6f6d88;font-size:13.5px;border-top:1px solid var(--line)}
+footer a{color:inherit}
+</style>
+</head>
+<body>
+<nav><div class="in">
+  <a class="brand" href="/"><img src="/logo.svg" alt="">Vanta</a>
+  <a class="back" href="/">← Back to Vanta</a>
+</div></nav>
+<main>
+<h1>Privacy policy</h1>
+<p class="updated">Last updated 16 December 2026. Applies to the Vanta browser for Windows and this website.</p>
+
+<div class="short">
+  <b>The short version</b>
+  <ul>
+    <li><b>Vanta collects none of your data.</b> No account, no analytics, no telemetry, no ads, and no record of what you browse.</li>
+    <li>Your history, bookmarks, passwords and settings <b>stay on your PC</b>. They are never uploaded to us.</li>
+    <li>The only thing that ever reaches us is <b>feedback you choose to send</b>. It’s deleted automatically after 90 days.</li>
+    <li>You can <b>export or delete all your data</b> yourself, any time, in Settings.</li>
+    <li>We never sell or share personal information.</li>
+  </ul>
+</div>
+
+<h2>1. Who we are</h2>
+<p>Vanta is a free, open-source web browser made by The Vanta Authors (“we”, “us”). Its full source code is public on <a href="https://github.com/TTFabianstenq/vanta-browser" target="_blank" rel="noopener">GitHub</a>, so anyone can check that it does what this policy says. For anything about your data, see <a href="#contact">Contact</a>.</p>
+
+<h2>2. What Vanta keeps on your PC</h2>
+<p>To work like a browser, Vanta saves these on your own computer, in your Windows user folder (<code>%APPDATA%\Vanta</code>). None of it is sent to us.</p>
+<ul>
+  <li>Bookmarks, browsing history, the tabs you had open, workspaces and sidebar apps</li>
+  <li>Cookies and site data that websites store (for example, so you stay signed in)</li>
+  <li>Saved passwords, encrypted with Windows’ own protection (DPAPI), so only your Windows account can read them</li>
+  <li>Settings, site permissions and exceptions, VPN servers you added (their passwords encrypted the same way), extensions, and your own wallpaper, fonts and profile pictures</li>
+  <li>Cached copies of web pages and files, to make sites load faster</li>
+  <li>Counts of what Shields blocked, shown only to you</li>
+</ul>
+<p>Private tabs save no history, cookies or site data once you close them. Each profile keeps its own separate data.</p>
+
+<h2>3. What Vanta connects to</h2>
+<p>Apart from the websites you open, Vanta connects only to the services below. Like any internet connection, each one can see your IP address and basic technical details (such as that the request comes from a browser). Each is run by its own operator under its own privacy policy.</p>
+<div class="wrapt"><table class="tbl">
+  <tr><th>Service</th><th>When</th><th>What it receives</th></tr>
+  <tr><td>Websites and your search engine</td><td>When you visit them or search</td><td>What any browser sends: the pages you request and your searches (DuckDuckGo by default; you choose in Settings).</td></tr>
+  <tr><td>Vanta’s update server (Vercel)</td><td>Every few hours, unless you turn off automatic updates in Settings › About</td><td>A request for the latest version number and, when there’s an update, its download. Nothing about you.</td></tr>
+  <tr><td>Shields filter lists (GitHub, <code>raw.githubusercontent.com</code>)</td><td>About once a day</td><td>A download of the public ad and tracker lists. Nothing about you or your browsing.</td></tr>
+  <tr><td>Dangerous-site lists (<code>malware-filter.gitlab.io</code>, backup <code>curbengh.github.io</code>, and <code>phishing.army</code>)</td><td>About twice a day</td><td>A download of the whole lists, which are checked on your PC. The sites you visit are never sent.</td></tr>
+  <tr><td>Breached-password check (Have I Been Pwned, <code>api.pwnedpasswords.com</code>)</td><td>If you have saved passwords: about once a week, when you save a new one, and when you run Safety check</td><td>Only the first 5 characters of a scrambled (SHA-1) fingerprint of each password, which matches hundreds of others. Your passwords never leave your PC.</td></tr>
+  <tr><td>Secure DNS (Quad9 by default)</td><td>Whenever you open a site</td><td>The names of the sites you open, which every browser must look up somewhere. Encrypting this stops your internet provider seeing them. You choose the provider in Settings.</td></tr>
+  <tr><td>Chrome Web Store (Google)</td><td>Only if you install extensions, and to keep them updated</td><td>Requests for the extensions you install and their updates.</td></tr>
+  <tr><td>Your VPN servers</td><td>While the VPN is on, and to measure their speed while the VPN panel is open</td><td>Your browsing, as with any VPN, to the servers you added yourself.</td></tr>
+  <tr><td>“Am I Mullvad?” (<code>am.i.mullvad.net</code>)</td><td>Only while the VPN panel is open</td><td>A request that shows you the IP address and location websites see. Goes through the VPN when it’s on.</td></tr>
+  <tr><td>Vanta’s feedback service (Vercel)</td><td>Only when you press Send in <b>⋮ › Send feedback</b></td><td>The feedback described in section 4.</td></tr>
+  <tr><td>Ko-fi</td><td>Only if you click Support Vanta</td><td>A normal visit to Vanta’s Ko-fi page.</td></tr>
+</table></div>
+
+<h2>4. Feedback you send us</h2>
+<p>When you use <b>⋮ › Send feedback</b>, we receive exactly what the form shows: your message, its type (bug, idea or other), your email address if you typed one, and, if you leave that box ticked, which Vanta build and Windows version you have (including whether Windows is 64-bit). Nothing about your browsing, tabs or history is sent.</p>
+<ul>
+  <li><b>Why:</b> to fix problems and improve Vanta, and to reply to you if you gave an email address. We process it because you chose to send it; you can ask us to delete it at any time.</li>
+  <li><b>Where:</b> it’s stored with Vercel, which hosts Vanta’s website, as a file with a long random address that isn’t published anywhere. Vercel may process it in the United States and other countries.</li>
+  <li><b>How long:</b> it’s <b>deleted automatically 90 days</b> after you send it.</li>
+  <li><b>Not stored:</b> your IP address. It’s only used to stop anyone flooding the form: kept briefly in the server’s memory in scrambled form that can’t be turned back into your address, and never saved. (Vercel’s own server logs, described in section 5, also apply.)</li>
+  <li>We never sell it, share it, or use it for advertising.</li>
+</ul>
+
+<h2>5. This website</h2>
+<p>This website uses no cookies, no analytics and no trackers, and loads no fonts or scripts from other companies. It’s hosted by Vercel, which handles your IP address and request details to deliver the pages and downloads and to protect the site from abuse, and may keep them briefly in its server logs under <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener">Vercel’s privacy policy</a>. Downloads come from Vercel’s file storage.</p>
+
+<h2>6. Your choices and rights</h2>
+<p>Because your data lives on your PC, you control it directly in Vanta:</p>
+<ul>
+  <li><b>Export everything:</b> Settings › Bookmarks &amp; data › <b>Export my data</b> saves a folder with all of it in files you can open, and your saved passwords too if you choose.</li>
+  <li><b>Delete everything:</b> Settings › Bookmarks &amp; data › <b>Delete all my data</b> erases all of it from your PC, for one profile or all of them. (Uninstalling Vanta keeps your data, so a reinstall picks up where you left off. To remove it, use Delete all my data before uninstalling.)</li>
+  <li><b>Delete some of it:</b> clear history, cookies, cache or the download list under <b>Clear browsing data</b>, or delete single passwords, bookmarks or history entries.</li>
+  <li><b>Turn things off:</b> automatic updates, the breached-password check, Secure DNS and the dangerous-site lists can each be turned off in Settings.</li>
+</ul>
+<p>The only personal data we may hold is feedback you sent. Depending on where you live (for example under the GDPR in the EU and UK, or California’s privacy law), you have the right to ask what we hold about you, to have it corrected or deleted, to object to how we use it, and to complain to your data protection authority. To use these rights, see <a href="#contact">Contact</a>. We’ll answer within 30 days.</p>
+
+<h2>7. Security</h2>
+<p>Saved passwords and VPN logins are encrypted with Windows’ own protection. Updates are digitally signed, and Vanta only installs updates that really come from us. Vanta’s own connections to the services above (updates, lists, the password check, Secure DNS, the Chrome Web Store and feedback) are encrypted (HTTPS). Connections to VPN servers you add are only as private as their type: HTTPS servers are encrypted, while HTTP and SOCKS5 servers aren’t, and their logins are sent unencrypted.</p>
+
+<h2>8. Children</h2>
+<p>Vanta isn’t made for children under 13 (under 16 where the law requires). We don’t knowingly collect any child’s personal data. If a child sent us feedback with an email address, ask us and we’ll delete it.</p>
+
+<h2>9. Changes to this policy</h2>
+<p>If we change this policy, we’ll update the date at the top and mention it in Vanta’s changelog. Every past version is kept in the <a href="https://github.com/TTFabianstenq/vanta-browser" target="_blank" rel="noopener">source code history on GitHub</a>.</p>
+
+<h2 id="contact">10. Contact</h2>
+<p>In Vanta, open the <b>⋮</b> menu and choose <b>Send feedback</b>. Write your question or request (for example, “please delete the feedback I sent from this email”) and type your email address so we can reply. To have feedback deleted, send the request from the same email address you used before.</p>
+</main>
+<footer>© 2026 The Vanta Authors. Open source under the MIT License: <a href="https://github.com/TTFabianstenq/vanta-browser" target="_blank" rel="noopener">source code on GitHub</a>. <a href="/">Back to Vanta</a></footer>
+</body>
+</html>

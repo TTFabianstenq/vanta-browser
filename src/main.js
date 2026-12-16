@@ -117,6 +117,81 @@ function profileRunning(id) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
+// ── "Delete all my data", finished at the next start ──
+// Vanta can't delete its own data while it runs (Chromium keeps its databases open), so the Settings
+// button writes this note and restarts Vanta; the new process deletes the data right here, before
+// anything opens the data folders.
+const WIPE_FILE = path.join(PROFILE_BASE, 'delete-data-pending.json');
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* ignore */ } };
+function pidAlive(pid) {
+  if (!pid || pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+// Only ever empty a folder that is clearly Vanta's own, whatever --user-data-dir points at: never a drive,
+// a standard Windows folder or any folder that contains one (like the user's home), and only if it holds
+// Vanta's data files.
+function safeDataFolder(dir) {
+  const norm = (p) => path.resolve(p).toLowerCase().replace(/[\\/]+$/, '');
+  const d = norm(dir);
+  if (d === norm(path.parse(path.resolve(dir)).root)) return false;
+  const standard = ['home', 'desktop', 'documents', 'downloads', 'music', 'pictures', 'videos', 'appData', 'temp']
+    .map((k) => { try { return norm(app.getPath(k)); } catch { return ''; } })
+    .concat([process.env.LOCALAPPDATA, process.env.USERPROFILE, process.env.APPDATA, process.env.ProgramFiles, process.env.SystemRoot].filter(Boolean).map(norm))
+    .filter(Boolean);
+  if (standard.some((s) => s === d || s.startsWith(d + path.sep))) return false;
+  return ['vanta.json', 'profiles.json', 'Local State'].some((f) => fs.existsSync(path.join(dir, f)));
+}
+// Deletes everything in dir except the names in keep; returns the names that couldn't be deleted.
+function emptyFolder(dir, keep) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (e) { return e.code === 'ENOENT' ? [] : [path.basename(dir)]; }
+  const failed = [];
+  for (const n of names) {
+    if (keep.includes(n)) continue;
+    try { fs.rmSync(path.join(dir, n), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { failed.push(n); }
+  }
+  return failed;
+}
+let wipeOutcome = null; // what a deletion at this start did, shown once the window is up
+const WIPE_FRESH_MS = 10 * 60 * 1000;
+// Called only once this process holds the single-instance lock, so no other Vanta has this profile open.
+function finishPendingWipe() {
+  let w = null;
+  try { w = JSON.parse(fs.readFileSync(WIPE_FILE, 'utf8')); } catch { return; }
+  const scope = w && w.scope === 'all' ? 'all' : 'profile';
+  const id = w && (w.id === 'default' || PROFILE_ID_RE.test(String(w.id))) ? w.id : null;
+  const dropNote = () => { try { fs.rmSync(WIPE_FILE, { force: true }); } catch { /* ignore */ } };
+  if (scope === 'profile' && !id) { dropNote(); return; }
+  if (!safeDataFolder(PROFILE_BASE)) { dropNote(); wipeOutcome = { scope, failed: [PROFILE_BASE] }; return; }
+  // A note from more than 10 minutes ago (deleting was put off) is never acted on silently: Vanta asks first.
+  if (scope === 'profile' && id !== PROFILE_ID) return; // for another profile: done when that profile starts
+  // Deleting everything runs in the first profile's process (it restarts as that one); anywhere else, ask first.
+  if (!(Number(w.at) > Date.now() - WIPE_FRESH_MS) || (scope === 'all' && PROFILE_ID !== 'default')) { wipeOutcome = { scope, stale: true, at: Number(w.at) || 0 }; return; }
+  // Give the Vanta that asked (and its helper processes) up to 15 seconds to close and let go of the files.
+  for (let i = 0; i < 150 && pidAlive(Number(w.pid)); i++) sleepSync(100);
+  const affected = scope === 'all' ? readProfiles().list.map((p) => p.id) : [id];
+  const busy = pidAlive(Number(w.pid)) || affected.some((p) => profileRunning(p));
+  if (busy) { wipeOutcome = { scope, postponed: true }; return; } // the note stays: tried again at the next start
+  const note = path.basename(WIPE_FILE);
+  const attempt = () => {
+    // lockfile: this process's own single-instance lock (an empty file).
+    if (scope === 'all') return emptyFolder(PROFILE_BASE, [note, 'lockfile']);
+    if (id === 'default') return emptyFolder(PROFILE_BASE, [note, 'lockfile', 'Profiles', 'profiles.json', 'Avatars', 'default-browser-asked', 'taskbar-pin-asked']);
+    return emptyFolder(profileDir(id), ['lockfile']);
+  };
+  let failed = attempt();
+  for (let i = 0; i < 10 && failed.length; i++) { sleepSync(500); failed = attempt(); }
+  if (scope === 'profile') {
+    try { fs.rmSync(path.join(PROFILE_BASE, 'Avatars', `${id}.png`), { force: true }); } catch { /* ignore */ }
+    const p = readProfiles(); const me = p.list.find((x) => x.id === id);
+    if (me && me.pic) { delete me.pic; writeProfiles(p); }
+  } else if (app.isPackaged && process.env.LOCALAPPDATA) {
+    try { fs.rmSync(path.join(process.env.LOCALAPPDATA, 'vanta-updater'), { recursive: true, force: true, maxRetries: 3 }); } catch { /* ignore */ }
+  }
+  dropNote();
+  wipeOutcome = { scope, failed };
+}
+
 function launchProfile(id) {
   // Start (or focus, if it's already open) that profile's window in its own Vanta process.
   const args = process.argv.slice(1).filter((a) => !a.startsWith('--profile=') && !/^https?:/i.test(a) && !a.startsWith('--inspect'));
@@ -4811,9 +4886,7 @@ async function settingsAction(name, arg) {
     case 'exportBookmarks': {
       const r = await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: path.join(app.getPath('documents'), 'vanta-bookmarks.html'), filters: [{ name: 'Bookmarks HTML', extensions: ['html'] }] });
       if (r.canceled || !r.filePath) return false;
-      const html = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n'
-        + `    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>\n    <DL><p>\n${bookmarksToHtml(data.bookmarks, 2)}    </DL><p>\n</DL><p>\n`;
-      fs.writeFileSync(r.filePath, html);
+      fs.writeFileSync(r.filePath, bookmarksFileHtml());
       shell.showItemInFolder(r.filePath);
       return true;
     }
@@ -4852,6 +4925,9 @@ async function settingsAction(name, arg) {
     case 'makeDefault': openDefaultAppsSettings(); return true;
     case 'desktopShortcut': return createDesktopShortcut();
     case 'clearBloat': return clearBloat();
+    case 'exportAllData': return exportAllData();
+    case 'deleteAllData': return deleteAllData();
+    case 'openPrivacy': openPrivacy(); return true;
     case 'pinHowTo': await showPinHowTo(win); broadcastSettings(); return true;
     case 'openSupport': openSupport(); return true;
     case 'openThirdParty': shell.openPath(path.dirname(process.execPath)); return true;
@@ -5365,6 +5441,144 @@ function cleanUpdaterCache(dir) {
   if (freed) debug('updater cache: freed', Math.round(freed / 1048576), 'MB');
   return freed;
 }
+// ── Your data: export everything, or delete everything ──
+const PRIVACY_URL = 'https://vanta-browser-iota.vercel.app/privacy';
+function openPrivacy() { createTab(PRIVACY_URL, { afterActive: true }); }
+const bookmarksFileHtml = () => '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n'
+  + `    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>\n    <DL><p>\n${bookmarksToHtml(data.bookmarks, 2)}    </DL><p>\n</DL><p>\n`;
+const EXPORT_README = (withPw) => `Your Vanta data
+===============
+
+Everything Vanta keeps about you in this profile, exported ${new Date().toLocaleString()}.
+
+vanta-data.json   Your settings, bookmarks, history, open tabs, workspaces, sidebar apps,
+                  new tab shortcuts, site permissions and exceptions, VPN servers, download
+                  list, installed extensions and privacy statistics (JSON, readable in any
+                  text editor).
+bookmarks.html    Your bookmarks, in the format every browser can import.
+${withPw ? 'passwords.csv     Your saved passwords IN PLAIN TEXT. Keep this file safe and delete it\n                  when you no longer need it.\n' : ''}files\\            Your own wallpaper, fonts and profile picture, if you added any.
+
+Not included: cookies and site data. They are sign-in keys for websites, not something
+you can read or use elsewhere.${withPw ? '' : ' Saved passwords are only included if you tick the\nbox when exporting (Settings > Bookmarks & data > Export my data).'}
+
+Privacy policy: ${PRIVACY_URL}
+`;
+async function exportAllData() {
+  const c = await dialog.showMessageBox(win, {
+    type: 'info', buttons: ['Export…', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+    message: 'Export your Vanta data?',
+    detail: 'Saves a folder with your settings, bookmarks, history, open tabs, workspaces, sidebar apps, site permissions, VPN servers, download list and extensions, plus your own wallpaper, fonts and profile picture. Cookies aren’t included: they’re sign-in keys for sites, not something you can use elsewhere.',
+    checkboxLabel: 'Also include my saved passwords (in plain text)', checkboxChecked: false,
+  });
+  if (c.response !== 0) return false;
+  const withPw = !!c.checkboxChecked;
+  if (withPw && !(await verifyUser('Vanta wants to export your saved passwords'))) return false;
+  const pick = await dialog.showOpenDialog(win, { title: 'Choose where to save your data', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+  if (pick.canceled || !pick.filePaths || !pick.filePaths[0]) return false;
+  saveNow(); // so history and open tabs are current
+  const day = new Date().toISOString().slice(0, 10);
+  let dir = path.join(pick.filePaths[0], `Vanta data ${day}`);
+  let pwOk = false; // passwords really written to passwords.csv
+  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(pick.filePaths[0], `Vanta data ${day} (${n})`);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const d = JSON.parse(JSON.stringify(data));
+    delete d.window; // where the window was on screen: not about you
+    if (d.vpn && Array.isArray(d.vpn.servers)) {
+      const byId = new Map(data.vpn.servers.map((s) => [s.id, s]));
+      d.vpn.servers = d.vpn.servers.map((s) => {
+        const { pass, ...rest } = s;
+        if (!pass) return rest;
+        return { ...rest, password: withPw ? vpnSecret(byId.get(s.id)) : '(saved; tick “include my saved passwords” to export it)' };
+      });
+    }
+    let pwNote = 'Not included. Tick “Also include my saved passwords” when exporting to get them in passwords.csv.';
+    if (withPw) {
+      const pv = getVault();
+      if (pv.error || !pv.available()) pwNote = 'Your saved passwords couldn’t be opened, so they aren’t included.';
+      else { fs.writeFileSync(path.join(dir, 'passwords.csv'), pv.toCsv()); pwOk = true; pwNote = `${pv.entries.length} saved passwords, in passwords.csv (plain text).`; }
+    }
+    let extensions = [];
+    try { extensions = sesExt().getAllExtensions().map((x) => ({ id: x.id, name: x.name, version: x.version })); } catch { /* none */ }
+    const me = currentProfile();
+    const out = {
+      about: 'Everything Vanta stores about you in this profile. See README.txt.',
+      exportedAt: new Date().toISOString(),
+      profile: { name: me.name, color: me.color },
+      savedPasswords: pwNote,
+      downloads: downloads.filter((x) => x.state !== 'progressing').map((x) => ({ file: x.name, savedTo: x.path, state: x.state })),
+      extensions,
+      ...d,
+    };
+    fs.writeFileSync(path.join(dir, 'vanta-data.json'), JSON.stringify(out, null, 2));
+    fs.writeFileSync(path.join(dir, 'bookmarks.html'), bookmarksFileHtml());
+    const files = path.join(dir, 'files');
+    for (const [from, name] of [[WALL_DIR(), 'Wallpaper'], [FONT_DIR(), 'Fonts']]) {
+      try { if (fs.readdirSync(from).length) fs.cpSync(from, path.join(files, name), { recursive: true }); } catch { /* none */ }
+    }
+    try { if (fs.existsSync(avatarFile(PROFILE_ID))) { fs.mkdirSync(files, { recursive: true }); fs.copyFileSync(avatarFile(PROFILE_ID), path.join(files, 'profile-picture.png')); } } catch { /* none */ }
+    fs.writeFileSync(path.join(dir, 'README.txt'), EXPORT_README(pwOk).replace(/\n/g, '\r\n'));
+  } catch (e) {
+    return { ok: false, error: `Couldn’t save your data there: ${e.code || e.message}` };
+  }
+  shell.openPath(dir);
+  return { ok: true, folder: dir, passwords: pwOk, passwordsFailed: withPw && !pwOk };
+}
+async function deleteAllData() {
+  const profiles = readProfiles().list;
+  const many = profiles.length > 1;
+  const me = currentProfile();
+  const buttons = many ? [`Delete “${me.name}” only`, 'Delete all profiles', 'Cancel'] : ['Delete all my data', 'Cancel'];
+  const cancel = buttons.length - 1;
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning', buttons, defaultId: cancel, cancelId: cancel, noLink: true,
+    message: 'Delete all your Vanta data?',
+    detail: `This deletes your bookmarks, history, saved passwords, cookies and site data (you’ll be signed out of every site), open tabs, extensions, settings, sidebar apps, workspaces, VPN servers, wallpaper, fonts and profile picture from this PC.${many ? ` You have ${profiles.length} profiles: delete just this one (“${me.name}”), or all of them.` : ''} Files you downloaded stay where they are.\n\nVanta restarts to finish. This can’t be undone, so export your data first if you want a copy.${userDataArg ? `\n\nData folder: ${PROFILE_BASE}` : ''}`,
+  });
+  if (r.response === cancel) return false;
+  const scope = many && r.response === 1 ? 'all' : (many ? 'profile' : 'all');
+  if (!safeDataFolder(PROFILE_BASE)) return { ok: false, error: 'Vanta’s data is in a folder it won’t empty for safety. Close Vanta and delete your data folder yourself.' };
+  if (scope === 'all') {
+    const open = profiles.filter((p) => p.id !== PROFILE_ID && profileRunning(p.id));
+    if (open.length) return { ok: false, error: `Close the other Vanta window${open.length > 1 ? 's' : ''} first (${open.map((p) => `“${p.name}”`).join(', ')}), then try again.` };
+  }
+  if (!(await verifyUser('Vanta wants to delete all your data'))) return false;
+  try { fs.writeFileSync(WIPE_FILE, JSON.stringify({ scope, id: PROFILE_ID, pid: process.pid, at: Date.now() })); } catch (e) {
+    return { ok: false, error: `Couldn’t start deleting: ${e.code || e.message}` };
+  }
+  restartToWipe(scope);
+  return { ok: true, scope };
+}
+function restartToWipe(scope) {
+  sessionFrozen = true; // nothing more is written; it's all going
+  const args = process.argv.slice(1).filter((a) => !a.startsWith('--profile=') && !/^https?:/i.test(a) && !a.startsWith('--inspect'));
+  args.push(`--profile=${scope === 'all' ? 'default' : PROFILE_ID}`);
+  setTimeout(() => { app.relaunch({ args }); app.exit(0); }, 300);
+}
+app.whenReady().then(() => setTimeout(async () => {
+  if (!wipeOutcome) return;
+  const o = wipeOutcome; wipeOutcome = null;
+  if (o.stale) {
+    if (!win || win.isDestroyed()) return;
+    const when = o.at ? new Date(o.at).toLocaleString() : 'earlier';
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Delete my data', 'Keep my data'], defaultId: 1, cancelId: 1, noLink: true,
+      message: 'Finish deleting your Vanta data?',
+      detail: `On ${when}, you asked Vanta to delete ${o.scope === 'all' ? 'all your data, in every profile' : 'this profile’s data'}, but it couldn’t finish then. Delete it now? Vanta restarts to do it. This can’t be undone.`,
+    }).catch(() => ({ response: 1 }));
+    if (r.response !== 0) { try { fs.rmSync(WIPE_FILE, { force: true }); } catch { /* ignore */ } return; }
+    try { fs.writeFileSync(WIPE_FILE, JSON.stringify({ scope: o.scope, id: PROFILE_ID, pid: process.pid, at: Date.now() })); } catch { return; }
+    restartToWipe(o.scope);
+    return;
+  }
+  const opts = o.postponed
+    ? { type: 'warning', message: 'Your Vanta data isn’t deleted yet', detail: 'Another Vanta window was still open. Close every Vanta window, then start Vanta again to finish deleting.' }
+    : o.failed.length
+      ? { type: 'warning', message: 'Some of your Vanta data couldn’t be deleted', detail: `Windows kept these in use: ${o.failed.slice(0, 6).join(', ')}. Restart your PC, then use Delete all my data again.` }
+      : { type: 'info', message: 'Your Vanta data was deleted', detail: o.scope === 'all' ? 'Vanta is now just like a fresh install.' : 'This profile is now empty, just like a new one.' };
+  if (win && !win.isDestroyed()) dialog.showMessageBox(win, { ...opts, buttons: ['OK'], noLink: true }).catch(() => {});
+}, 2500));
+
 // ── Clear Bloat: frees space taken by files Vanta can always download or rebuild again ──
 // Web cache, compiled script cache, sites' offline caches (CacheStorage), GPU shader caches and update
 // installers that are already installed. Logins, history, passwords, bookmarks, settings, extensions and
@@ -5575,6 +5789,7 @@ async function askPinOnce() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  finishPendingWipe(); // before anything opens the data folder
   app.on('second-instance', (_e, argv) => {
     if (!win) return;
     if (win.isMinimized()) win.restore();

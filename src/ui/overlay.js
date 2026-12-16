@@ -428,7 +428,7 @@ function renderFeedback({ info }) {
     <textarea id="fb-msg" maxlength="5000" placeholder="${FB_HINT.bug}"></textarea>
     <input id="fb-email" type="email" maxlength="200" spellcheck="false" placeholder="Your email (optional, only if you’d like a reply)">
     <label class="fb-info"><input type="checkbox" id="fb-info" checked><span class="ask-box">${icon('check')}</span>Include which Vanta build and Windows version you have</label>
-    <p class="fb-priv">Only what you see here is sent. Nothing about your browsing, tabs or history.</p>
+    <p class="fb-priv">Only what you see here is sent. Nothing about your browsing, tabs or history. It’s kept for 90 days, then deleted. To have feedback you sent deleted sooner, send another message asking, with the same email.</p>
     <div class="fb-foot"><span class="fb-status" id="fb-status"></span><button class="btn" id="fb-cancel">Cancel</button><button class="btn primary" id="fb-send">Send</button></div>
   </div>`;
   const msg = document.getElementById('fb-msg');
