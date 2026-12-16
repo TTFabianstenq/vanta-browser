@@ -2,7 +2,8 @@
 
 A fast, private web browser for Windows, built on Chromium (through Electron).
 
-Website and download: https://vantabrowser.vercel.app
+Website and download: https://vanta-browser-iota.vercel.app
+Source code: https://github.com/TTFabianstenq/vanta-browser
 
 ## Features
 
