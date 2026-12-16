@@ -2,16 +2,21 @@
 // Receives feedback sent from Vanta's "Send feedback" card and stores each one as a JSON file in the
 // project's Blob store (feedback/<date>/<kind>-<random>.json). IP addresses are not stored.
 const { put } = require('@vercel/blob');
+const crypto = require('crypto');
 
-const recent = new Map(); // best-effort flood protection, per server instance
+const recent = new Map(); // best-effort flood protection, per server instance: scrambled IP -> send times (last 10 minutes)
+const WINDOW = 10 * 60 * 1000;
+const SALT = crypto.randomBytes(32); // random per server instance, never stored: the scrambled IPs can't be turned back
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') { res.statusCode = 405; return res.end('POST only'); }
-  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+  // The IP address is only kept scrambled (salted hash), briefly, in this server's memory, and never stored.
+  const ip = crypto.createHmac('sha256', SALT).update(String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown').digest('hex').slice(0, 32);
   const now = Date.now();
-  const times = (recent.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  for (const [k, v] of recent) if (now - v[v.length - 1] >= WINDOW) recent.delete(k);
+  const times = (recent.get(ip) || []).filter((t) => now - t < WINDOW);
   if (times.length >= 6) { res.statusCode = 429; return res.end('Too many messages, try again later'); }
   times.push(now); recent.set(ip, times);
   if (recent.size > 5000) recent.clear();

@@ -37,6 +37,8 @@ Vanta has no accounts, no analytics and no telemetry. On its own it connects onl
 
 Everything else is a site you open.
 
+Feedback is stored with Vercel (which hosts the website), without your IP address, and deleted automatically after 90 days. Your own data stays on your PC: export all of it or delete all of it in **Settings › Bookmarks & data**. The full [privacy policy](https://vanta-browser-iota.vercel.app/privacy) has the details.
+
 ### Google sign-in
 
 Google refuses sign-ins from browsers built on Electron. On Google's sign-in pages only (`accounts.google.com`, `accounts.youtube.com`), Vanta identifies itself as Firefox so the sign-in works. Every other site sees it as a normal Chromium browser.
