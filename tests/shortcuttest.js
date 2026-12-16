@@ -17,6 +17,7 @@ app.setPath('appData', appData);
 fs.mkdirSync(app.getPath('userData'), { recursive: true });
 fs.writeFileSync(path.join(app.getPath('userData'), 'vanta.json'), JSON.stringify({ settings: { restoreSession: false, autoUpdate: false } }));
 process.env.VANTA_ASK_DEFAULT = '1'; // run the first-start questions in this unpackaged copy
+process.env.VANTA_TEST_SHORTCUTS = '1'; // show the shortcut options in this unpackaged copy
 const asked = [];
 dialog.showMessageBox = async (_w, o) => { asked.push((o || _w).message); return { response: 1 }; }; // "Not now" / close
 const errs = []; process.on('uncaughtException', (e) => errs.push(String(e.stack)));

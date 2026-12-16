@@ -69,6 +69,11 @@ function googleSigninIdentity(wc) {
 // Each profile is its own data folder (bookmarks, history, cookies, passwords, extensions, settings).
 // The first profile keeps Vanta's original folder; others live in <base>/Profiles/<id>. Every profile
 // runs as its own window/process, like Chrome. Chosen before anything reads the data folder.
+// The same app ID the installer gives its Start menu and desktop shortcuts, so the running window groups with
+// them on the taskbar (and pins the same way) and Windows notifications are shown as coming from Vanta.
+const APP_USER_MODEL_ID = 'app.vanta.browser';
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+
 // --user-data-dir=<folder> runs Vanta on a separate data folder (portable use, testing).
 const userDataArg = process.argv.find((a) => a.startsWith('--user-data-dir='));
 if (userDataArg && userDataArg.length > 16) {
@@ -4624,7 +4629,7 @@ function settingsSnapshot() {
     versions: { vanta: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
     isDefault: defaultBrowserCached,
     bloat: (() => { refreshBloatSize(); return { bytes: bloatInfo.bytes }; })(),
-    appShortcuts: { available: process.platform === 'win32', desktop: hasDesktopShortcut(), pinned: isPinnedToTaskbar() },
+    appShortcuts: { available: process.platform === 'win32' && ((app.isPackaged && !userDataArg) || (!app.isPackaged && !!process.env.VANTA_TEST_SHORTCUTS)), desktop: hasDesktopShortcut(), pinned: isPinnedToTaskbar() },
     vpn: vpnPublic(),
     license: (() => { try { return fs.readFileSync(path.join(__dirname, '..', 'LICENSE'), 'utf8'); } catch { return ''; } })(),
     update: { available: !!updater, status: updateState.status, version: updateState.version, percent: updateState.percent, error: updateState.error, checkedAt: updateState.checkedAt },
@@ -5353,6 +5358,8 @@ function cleanUpdaterCache(dir) {
   for (const n of names) {
     if (keep && (n === keep || n === 'update-info.json' || n === 'current.blockmap')) continue;
     const f = path.join(pending, n);
+    // A download in progress writes temp-<name> (and a fresh current.blockmap): leave anything that recent alone.
+    if (!keep && (n.startsWith('temp-') || n === 'current.blockmap')) { try { if (Date.now() - fs.statSync(f).mtimeMs < 10 * 60000) continue; } catch { continue; } }
     try { freed += fs.statSync(f).size; fs.rmSync(f, { recursive: true, force: true }); } catch { /* in use: next time */ }
   }
   if (freed) debug('updater cache: freed', Math.round(freed / 1048576), 'MB');
@@ -5407,7 +5414,7 @@ function clearBloat() {
     }
     let updates = 0;
     const u = updaterCacheDir();
-    if (u) { try { updates = cleanUpdaterCache(u); } catch { /* ignore */ } }
+    if (u && !['checking', 'downloading'].includes(updateState.status)) { try { updates = cleanUpdaterCache(u); } catch { /* ignore */ } }
     const after = await measureBloat();
     bloatInfo = { bytes: after, at: Date.now(), busy: false };
     broadcastSettings();
@@ -5528,7 +5535,6 @@ async function askDefaultBrowserOnce() {
 // ── Taskbar pin and desktop shortcut ──
 // Windows doesn't let apps pin themselves to the taskbar (only you can), so Vanta checks whether it's pinned
 // and, once, shows how. The desktop shortcut can be put back from Settings if it was deleted.
-const APP_USER_MODEL_ID = 'app.vanta.browser'; // the same ID the installer gives its shortcuts
 const PIN_ASKED_FILE = () => path.join(PROFILE_BASE, 'taskbar-pin-asked');
 const TASKBAR_PIN_DIR = () => path.join(app.getPath('appData'), 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar');
 const DESKTOP_SHORTCUT = () => path.join(app.getPath('desktop'), 'Vanta.lnk');

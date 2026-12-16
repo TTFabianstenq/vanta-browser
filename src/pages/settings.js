@@ -299,8 +299,8 @@ function sections() {
             const v = S.vpn;
             if (!v.servers.length) return 'Add a server from your VPN provider below to get started.';
             if (!v.on) return 'Off. Sites see your own address.';
-            if (v.state === 'error') return `Not working: ${v.error} Pages won’t load until it works again or you turn it off, so your real address is never exposed.`;
-            return `On: browsing through ${v.server}. If the server stops working, pages stop loading instead of going around it.`;
+            if (v.state === 'error') return `Not working: ${esc(v.error)} Pages won’t load until it works again or you turn it off, so your real address is never exposed.`;
+            return `On: browsing through ${esc(v.server)}. If the server stops working, pages stop loading instead of going around it.`;
           })(), () => (S.vpn.servers.length ? `<button class="switch${S.vpn.on ? ' on' : ''}" role="switch" aria-checked="${S.vpn.on}" data-action="vpnToggle" title="Turn the VPN ${S.vpn.on ? 'off' : 'on'}"></button>` : ''), { keywords: 'vpn proxy on off ip address location hide' }),
         ] },
         { title: 'Your servers', rows: [

@@ -18,6 +18,10 @@ fs.writeFileSync(path.join(pending, name), Buffer.alloc(1024 * 1024));
 fs.writeFileSync(path.join(pending, 'current.blockmap'), 'x');
 fs.writeFileSync(path.join(pending, 'update-info.json'), JSON.stringify({ fileName: name, sha512: 'x' }));
 fs.writeFileSync(path.join(cache, 'installer.exe'), 'keep me');
+// An update being downloaded right now (temp file just written) must survive; an abandoned one is removed.
+fs.writeFileSync(path.join(pending, 'temp-Vanta-Setup-99.0.1.exe'), 'downloading');
+fs.writeFileSync(path.join(pending, 'temp-Vanta-Setup-98.0.0.exe'), 'abandoned');
+const hourAgo = new Date(Date.now() - 3600e3); fs.utimesSync(path.join(pending, 'temp-Vanta-Setup-98.0.0.exe'), hourAgo, hourAgo);
 fs.writeFileSync(path.join(cache, 'current.blockmap'), 'keep me');
 process.env.VANTA_UPDATE_URL = 'http://127.0.0.1:9/'; // nothing listens there: the check just fails
 const errs = []; process.on('uncaughtException', (e) => errs.push(String(e.stack)));
@@ -31,6 +35,8 @@ app.whenReady().then(async () => {
     const left = fs.existsSync(pending) ? fs.readdirSync(pending) : [];
     if (scenario === 'old') ok('old installer removed', !left.includes(name) && !left.includes('update-info.json'), left);
     else ok('newer waiting installer kept', left.includes(name) && left.includes('update-info.json'), left);
+    if (scenario === 'old') ok('download in progress left alone', left.includes('temp-Vanta-Setup-99.0.1.exe'), left);
+    if (scenario === 'old') ok('abandoned download removed', !left.includes('temp-Vanta-Setup-98.0.0.exe'), left);
     ok('differential-update files kept', fs.existsSync(path.join(cache, 'installer.exe')) && fs.existsSync(path.join(cache, 'current.blockmap')));
   } catch (e) { errs.push(String(e.stack)); }
   out.errs = errs;
