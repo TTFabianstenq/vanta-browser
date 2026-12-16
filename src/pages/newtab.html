@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+  <title>New Tab</title>
+  <link rel="stylesheet" href="newtab.css">
+</head>
+<body>
+  <div id="wall"></div>
+  <div id="dim"></div>
+  <div class="aurora"><i></i><i></i><i></i></div>
+  <button id="customize" type="button" title="Change the wallpaper, theme and colors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg><span>Customize</span></button>
+  <aside id="cz" hidden aria-label="Customize"></aside>
+  <main>
+    <div id="clock"></div>
+    <div id="greet"></div>
+    <form id="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="q" autocomplete="off" spellcheck="false" placeholder="Search privately">
+      <span class="hint">!g !w !yt !gh bangs work</span>
+    </form>
+    <div id="sites"></div>
+    <section id="stats">
+      <div><b id="s-blocked">0</b><span>ads &amp; trackers blocked</span></div>
+      <div><b id="s-upgraded">0</b><span>upgraded to HTTPS</span></div>
+      <div><b id="s-params">0</b><span>tracking links cleaned</span></div>
+      <div><b id="s-time">0s</b><span>est. time saved</span></div>
+    </section>
+    <div id="tips"></div>
+  </main>
+  <script src="newtab.js"></script>
+</body>
+</html>

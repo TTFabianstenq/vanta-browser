@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: crx:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+  <title>Vanta</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <header id="tabstrip">
+    <div id="brand" title="Vanta"><span class="logo"></span></div>
+    <div id="tabs" role="tablist"></div>
+    <button id="newtab" class="icon-btn" title="New tab (Ctrl+T)"></button>
+    <div class="drag-fill"></div>
+    <button id="focus-exit" class="icon-btn small" title="Exit focus mode (Ctrl+Shift+F)"></button>
+    <div id="focus-title"></div>
+  </header>
+
+  <nav id="toolbar">
+    <button id="b-sidebar" class="icon-btn" title="Toggle vertical tabs (Ctrl+Shift+S)"></button>
+    <button id="b-back" class="icon-btn" title="Back (Alt+Left)"></button>
+    <button id="b-forward" class="icon-btn" title="Forward (Alt+Right)"></button>
+    <button id="b-reload" class="icon-btn" title="Reload (Ctrl+R)"></button>
+    <div id="omnibox">
+      <button id="shields" title="Vanta Shields"><span class="shield-icon"></span><span id="shield-count"></span></button>
+      <span id="security"></span>
+      <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+      <span id="zoom" title="Reset zoom" hidden></span>
+      <span id="private-pill" hidden>Private</span>
+      <button id="reader" class="icon-btn small" title="Reader view" hidden></button>
+      <button id="star" class="icon-btn small" title="Bookmark (Ctrl+D)"></button>
+    </div>
+    <div id="ext-actions" hidden></div>
+    <button id="b-ext" class="icon-btn" title="Extensions"></button>
+    <button id="b-vpn" class="icon-btn" title="VPN"></button>
+    <button id="b-split" class="icon-btn" title="Split view (Ctrl+\)"></button>
+    <button id="b-downloads" class="icon-btn" title="Downloads" hidden><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/></svg></button>
+    <button id="b-palette" class="icon-btn" title="Command palette (Ctrl+K)"></button>
+    <button id="b-profile" class="icon-btn" title="Profile" hidden></button>
+    <button id="b-menu" class="icon-btn" title="Menu"></button>
+    <div class="drag-fill toolbar-drag"></div>
+  </nav>
+
+  <div id="bookmarks-bar" hidden>
+    <div id="bm-items"></div>
+    <button id="bm-more" class="bm" title="More bookmarks" hidden></button>
+  </div>
+
+  <div id="main">
+    <aside id="rail">
+      <button id="ws-btn" title="Workspace"><span class="ws-ic"></span></button>
+      <div class="rail-sep"></div>
+      <div id="rail-apps"></div>
+      <button id="rail-add" class="rail-btn" title="Add an app"></button>
+      <div class="rail-fill"></div>
+      <button id="rail-dnd" class="rail-btn" title="Do not disturb"></button>
+      <button id="rail-hide" class="rail-btn" title="Hide apps sidebar (Ctrl+Shift+E)" aria-label="Hide apps sidebar"></button>
+    </aside>
+    <aside id="sidebar">
+      <div id="vtabs-host"></div>
+      <button id="vnewtab"><span></span>New tab</button>
+    </aside>
+    <div id="content">
+      <div id="panes"></div>
+    </div>
+  </div>
+  <div id="toast" hidden></div>
+
+  <script src="icons.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>
