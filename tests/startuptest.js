@@ -6,6 +6,7 @@
 //   hang    - the VPN never finishes starting: the window still shows (after 8 seconds)
 //   throw   - an error while starting: a message says so and a short report is saved
 //   compat  - compatibility mode turns graphics acceleration off
+//   maximized - a window maximized last time opens maximized, and no "taking a long time" warning follows
 // Run: node_modules\electron\dist\electron.exe tests\startuptest.js <out.json>
 const { app, dialog, shell, BrowserWindow, webContents } = require('electron');
 const path = require('path'); const fs = require('fs'); const os = require('os');
@@ -24,7 +25,7 @@ if (!MODE) {
   process.on('uncaughtException', (e) => errs.push(String(e.stack)));
   const runChild = (mode, extra = []) => new Promise((resolve) => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'vanta-start-'));
-    fs.writeFileSync(path.join(base, 'vanta.json'), JSON.stringify({ settings: { restoreSession: false, autoUpdate: false, breachAlerts: false, safeBrowsing: false } }));
+    fs.writeFileSync(path.join(base, 'vanta.json'), JSON.stringify({ settings: { restoreSession: false, autoUpdate: false, breachAlerts: false, safeBrowsing: false }, ...(mode === 'maximized' ? { window: { width: 1200, height: 800, maximized: true } } : {}) }));
     fs.writeFileSync(path.join(base, 'default-browser-asked'), '1');
     const res = path.join(os.tmpdir(), `vanta-start-res-${mode}-${process.pid}.json`);
     const env = { ...process.env, VANTA_TEST_STARTUP: ['nopaint', 'hang', 'throw'].includes(mode) ? mode : '' };
@@ -45,6 +46,7 @@ if (!MODE) {
       await runChild('hang');
       await runChild('throw');
       await runChild('compat', ['--vanta-compat']);
+      await runChild('maximized');
     } catch (e) { errs.push(String(e.stack)); }
     out.errs = errs; fs.writeFileSync(OUT, JSON.stringify(out, null, 1)); app.exit(0);
   });
@@ -118,6 +120,14 @@ if (!MODE) {
         ok('report saved', /Problem: Error while starting: test startup error/.test(r) && /data loaded/.test(r), r);
         ok('report has no browsing data', !/https?:\/\//.test(r), r);
         ok('Close Vanta closes it', exitAsked === 1, exitAsked);
+      } else if (MODE === 'maximized') {
+        await wait(3500);
+        const w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && x.isVisible());
+        ok('window shows', !!w);
+        ok('and is maximized', !!w && w.isMaximized());
+        await wait(24000); // past the 25-second check
+        ok('no "taking a long time" warning', !asked.length, asked.map((a) => a.message));
+        ok('no startup report', !fs.existsSync(path.join(base, 'startup-problem.txt')), report());
       } else if (MODE === 'compat') {
         await wait(3500);
         ok('window shows', visible());
