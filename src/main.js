@@ -3758,7 +3758,7 @@ function mainMenuData() {
     },
     { type: 'separator' },
     { label: 'Command palette', icon: 'command', accelerator: 'CmdOrCtrl+K', click: () => runCommand('palette') },
-    { label: 'Send feedback', icon: 'chat', hint: 'Beta', click: () => openFeedback() },
+    { label: 'Send feedback', icon: 'chat', hint: 'Early beta', click: () => openFeedback() },
     { label: 'Support Vanta', icon: 'heart', click: () => openSupport() },
     { label: 'Settings', icon: 'gear', accelerator: 'CmdOrCtrl+,', click: () => openSettings() },
     { label: 'Quit Vanta', icon: 'power', danger: true, click: () => app.quit() },
@@ -4745,7 +4745,7 @@ async function safetyCheck() {
   const add = (id, status, title, desc, action = null) => items.push({ id, status, title, desc, action });
   const hello = windowsHelloAvailable();
   // 1. Updates
-  const ver = `Vanta Beta (Chromium ${process.versions.chrome.split('.')[0]})`; // Vanta's own version isn't shown while it's in beta
+  const ver = `Vanta Early Beta (Chromium ${process.versions.chrome.split('.')[0]})`; // Vanta's own version isn't shown while it's in beta
   if (!updater) add('update', 'info', 'Updates', `${ver}. Automatic updates work in the installed version of Vanta.`);
   else {
     if (updateState.status !== 'ready' && Date.now() - (updateState.checkedAt || 0) > 10 * 60000) {
@@ -5237,20 +5237,9 @@ function wireIpc() {
     broadcastSettings();
     return r;
   }));
-  ipcMain.handle('page:topSites', fromVantaPage(() => {
-    const hidden = new Set(data.hiddenTopSites);
-    // Your own shortcuts come first (all of them); bookmarks and most-visited fill up to 8 tiles.
-    const out = data.shortcuts.map((s) => ({ id: s.id, url: s.url, title: s.title, host: getHostname(s.url) || '', custom: true }));
-    const seenHost = new Set(out.map((s) => s.host));
-    const add = (url, title) => {
-      const host = getHostname(url);
-      if (!host || seenHost.has(host) || hidden.has(url) || out.length >= 8) return;
-      seenHost.add(host); out.push({ url, title: title || host, host });
-    };
-    for (const b of allBookmarks()) add(b.url, b.title);
-    for (const h of [...historyMap.values()].sort((a, b) => b.visits - a.visits)) add(h.url, h.title);
-    return out;
-  }));
+  // Only the shortcuts you added yourself: sites you visit (or bookmark) never show up here on their own.
+  ipcMain.handle('page:topSites', fromVantaPage(() =>
+    data.shortcuts.map((s) => ({ id: s.id, url: s.url, title: s.title, host: getHostname(s.url) || '', custom: true }))));
   ipcMain.handle('page:engine', fromVantaPage(() => (ENGINES[settings().searchEngine] || ENGINES.duckduckgo).name));
   ipcMain.on('page:go', fromVantaPage((e, text) => {
     const tab = tabByWc.get(e.sender.id);

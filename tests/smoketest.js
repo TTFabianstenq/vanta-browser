@@ -48,10 +48,10 @@ app.whenReady().then(async () => {
     const ids = await js(tab, `[...document.querySelectorAll('[data-section], nav a[href^="#"]')].map((a) => a.dataset.section || a.getAttribute('href').slice(1)).filter(Boolean)`);
     const sections = [...new Set(Array.isArray(ids) ? ids : [])];
     ok('settings lists sections', sections.length >= 10, ids);
-    ok('settings shows Vanta Beta, no version number', (await js(tab, `document.getElementById('side-foot').textContent`)) === 'Vanta Beta');
+    ok('settings shows Vanta Early Beta, no version number', (await js(tab, `document.getElementById('side-foot').textContent`)) === 'Vanta Early Beta');
     await js(tab, `location.hash = '#about'; 1`); await wait(400);
     const about = await js(tab, `document.body.innerText`);
-    ok('about page: Vanta Beta, no Vanta version', /Vanta Beta/.test(about) && !about.includes('Vanta ' + require('electron').app.getVersion()), about.match(/.{0,30}Vanta \S+.{0,30}/g));
+    ok('about page: Vanta Early Beta, no Vanta version', /Vanta Early Beta/.test(about) && !about.includes('Vanta ' + require('electron').app.getVersion()), about.match(/.{0,30}Vanta \S+.{0,30}/g));
     const empty = [];
     for (const s of sections) {
       await js(tab, `location.hash = ${JSON.stringify('#' + s)}; 1`); await wait(350);

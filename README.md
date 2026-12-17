@@ -64,7 +64,7 @@ If the build can't open its files, the folder path is too long for the installer
 
 ## Checking a download
 
-Each release lists the installer's SHA-256 checksum. To check the file you downloaded:
+Installers are published on this repository's [Releases](https://github.com/TTFabianstenq/vanta-browser/releases) page, and each release lists the installer's SHA-256 checksum. To check the file you downloaded:
 
 ```powershell
 Get-FileHash .\Vanta-Setup-*.exe -Algorithm SHA256

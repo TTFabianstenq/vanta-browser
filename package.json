@@ -1,6 +1,6 @@
 {
   "name": "vanta",
-  "version": "0.9.7-beta",
+  "version": "0.9.8-beta",
   "description": "Vanta - a fast, private browser",
   "main": "src/main.js",
   "scripts": {
@@ -77,7 +77,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://atn4t3vocjbbjebl.public.blob.vercel-storage.com/releases",
+        "url": "https://github.com/TTFabianstenq/vanta-browser/releases/latest/download",
         "channel": "latest"
       }
     ]
