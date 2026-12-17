@@ -2068,15 +2068,21 @@ function createWindow() {
     show: false,
     webPreferences: { preload: UI_PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
-  if (b.maximized) win.maximize();
   ui = win.webContents;
   ui.on('render-process-gone', (_e, d) => { if (!windowShown) windowCantDraw(`the window’s page stopped (${d.reason})`); });
   ui.loadFile(path.join(__dirname, 'ui', 'index.html'));
   ui.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   // Shown when it has drawn; if that never happens (graphics problems), shown anyway after 6 seconds so
   // Vanta is never left running invisibly.
-  const showNow = () => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); };
-  win.once('show', () => { windowShown = true; startStep('window shown'); try { fs.rmSync(STARTUP_REPORT, { force: true }); } catch { /* ignore */ } });
+  // A window that was maximized last time is maximized here, at the moment it's shown: on Windows,
+  // maximizing a hidden window shows it at once, before it has drawn and without Vanta noticing.
+  const markShown = () => { if (windowShown) return; windowShown = true; startStep('window shown'); try { fs.rmSync(STARTUP_REPORT, { force: true }); } catch { /* ignore */ } };
+  const showNow = () => {
+    if (!win || win.isDestroyed()) return;
+    if (!win.isVisible()) { if (b.maximized) win.maximize(); else win.show(); }
+    if (win.isVisible()) markShown();
+  };
+  win.once('show', markShown);
   if (process.env.VANTA_TEST_STARTUP !== 'nopaint') win.once('ready-to-show', showNow);
   setTimeout(() => { if (!windowShown) { startStep('not drawn after 6 s: shown anyway'); showNow(); } }, 6000);
   win.on('resize', () => layout());
