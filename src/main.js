@@ -18,6 +18,7 @@ const importer = require('./importer');
 const { Vault, parsePasswordCsv, generatePassword, originOf, siteOf } = require('./vault');
 const { execFile } = require('child_process');
 const vpnLib = require('./vpn');
+const pcVpnLib = require('./pcvpn');
 const { ElectronChromeExtensions } = require('electron-chrome-extensions');
 const webStore = require('electron-chrome-web-store');
 
@@ -1676,7 +1677,7 @@ function vpnSecret(s) {
 function vpnPublic() {
   const v = data.vpn; const s = vpnCurrent();
   return {
-    on: v.on, current: v.current, state: vpnStatus.state, error: vpnStatus.error, server: s ? s.name : '',
+    on: v.on, current: v.current, state: vpnStatus.state, error: vpnStatus.error, server: s ? s.name : '', pc: pcScanPublic(),
     servers: v.servers.map((x) => ({ id: x.id, name: x.name, type: x.type, host: x.host, port: x.port, user: x.user, hasPass: !!x.pass, country: x.country || '' })),
   };
 }
@@ -1806,9 +1807,78 @@ function vpnCheckIp(force = false) {
     .catch(() => { mine.error = vpnCurrent() ? 'Couldn’t check through the VPN.' : 'Couldn’t check right now.'; })
     .finally(() => { mine.loading = false; mine.at = Date.now(); refreshVpnPanel(); });
 }
-function vpnPanelData() {
+// ── VPNs and proxy apps already on this PC (see pcvpn.js) ──
+let pcScan = { at: 0, loading: false, vpns: [], proxies: [], apps: [] };
+const pcBusy = new Map(); // app id → { want: 'on' | 'off', until } while a switch is in progress
+function pcReadVpns() { try { return pcVpnLib.pcVpns(); } catch { return []; } }
+function pcReadApps() { try { return pcVpnLib.installedApps(); } catch { return []; } }
+function pcScanRun(force = false) {
+  if (pcScan.loading || (!force && Date.now() - pcScan.at < 15000)) return pcScan.promise || Promise.resolve();
+  const vpns = pcReadVpns(); const apps = pcReadApps();
+  pcScan = { ...pcScan, loading: true, vpns, apps };
+  const skip = vpnBridge && vpnBridge.port ? [vpnBridge.port] : [];
+  pcScan.promise = pcVpnLib.scanLocalProxies(undefined, skip)
+    .catch(() => [])
+    .then((proxies) => {
+      const was = JSON.stringify([pcScan.at > 0, pcScan.vpns, pcScan.proxies, pcScan.apps]);
+      pcScan = { at: Date.now(), loading: false, vpns, proxies, apps };
+      refreshVpnPanel();
+      if (JSON.stringify([true, vpns, proxies, apps]) !== was) broadcastSettings(); // Settings redraws only if something changed
+    });
+  return pcScan.promise;
+}
+// While the VPN panel or a switch is waiting, re-read the network adapters every 2 seconds (cheap, no
+// tools run), so turning a VPN app on or off shows up right away.
+let pcWatchTimer = 0;
+function pcWatch() {
+  if (pcWatchTimer) return;
+  pcWatchTimer = setInterval(() => {
+    for (const [id, b] of pcBusy) if (Date.now() > b.until) pcBusy.delete(id);
+    if (overlayMode !== 'vpn' && !pcBusy.size) { clearInterval(pcWatchTimer); pcWatchTimer = 0; return; }
+    const vpns = pcReadVpns();
+    if (JSON.stringify(vpns) === JSON.stringify(pcScan.vpns)) return;
+    pcScan = { ...pcScan, vpns };
+    for (const [id, b] of pcBusy) {
+      const a = pcScan.apps.find((x) => x.id === id);
+      if (a && vpns.some((v) => v.app === a.name) === (b.want === 'on')) pcBusy.delete(id);
+    }
+    refreshVpnPanel(); broadcastSettings();
+    setTimeout(() => vpnCheckIp(true), 1500); // the address sites see has changed
+  }, 2000);
+}
+// What the panel and Settings show: VPN apps that are on, installed VPN apps, and proxy apps not added yet.
+function pcScanPublic() {
+  const added = (p) => data.vpn.servers.some((s) => s.port === p.port && /^(127\.0\.0\.1|localhost)$/.test(s.host));
+  const apps = pcScan.apps.map((a) => ({ ...a, on: pcScan.vpns.some((v) => v.app === a.name), busy: pcBusy.has(a.id) ? pcBusy.get(a.id).want : '' }));
+  return { loading: pcScan.loading, scanned: pcScan.at > 0, vpns: pcScan.vpns, apps, proxies: pcScan.proxies.filter((p) => !added(p)) };
+}
+async function pcAddProxy(port) {
+  const p = pcScan.proxies.find((x) => x.port === Number(port));
+  if (!p) return { ok: false, error: 'That app isn’t running anymore. Scan again.' };
+  return vpnAddServer({ name: p.app, type: p.type, host: p.host, port: p.port, use: true });
+}
+// Opens a VPN app, or switches its VPN on/off with the app's own command line. Only on a click.
+async function pcAppAction(id, action) {
+  const app0 = pcScan.apps.find((a) => a.id === String(id));
+  if (!app0 || !['open', 'on', 'off'].includes(action)) return { ok: false, error: 'That VPN app wasn’t found. Scan again.' };
+  const cmd = pcVpnLib.appCommand(app0.id, action);
+  if (!cmd) return { ok: false, error: `Couldn’t find ${app0.name} on this PC anymore.` };
+  if (action === 'open') {
+    const err = await shell.openPath(cmd.file);
+    return err ? { ok: false, error: `Couldn’t open ${app0.name}.` } : { ok: true };
+  }
+  pcBusy.set(app0.id, { want: action, until: Date.now() + 30000 });
+  pcWatch(); refreshVpnPanel(); broadcastSettings();
+  return new Promise((resolve) => execFile(cmd.file, cmd.args, { windowsHide: true, timeout: 25000 }, (e, stdout, stderr) => {
+    if (!e || e.killed) return resolve({ ok: true }); // a slow app keeps connecting; the adapter watch shows when it's done
+    pcBusy.delete(app0.id); refreshVpnPanel(); broadcastSettings();
+    const said = String(stderr || stdout || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+    resolve({ ok: false, error: typeof e.code === 'string' ? `Couldn’t start ${app0.name}.` : `${app0.name} couldn’t turn ${action}${said ? `: ${said.slice(0, 120)}` : '. Open the app to check.'}` });
+  }));
+}function vpnPanelData() {
   const v = data.vpn; const cur = vpnCurrent();
   return {
+    pc: pcScanPublic(),
     on: v.on, state: vpnStatus.state, error: vpnStatus.error, current: v.current, measuring: !!vpnMeasuring,
     ip: { loading: vpnIp.loading, ip: vpnIp.ip, place: vpnIp.place, error: vpnIp.error },
     server: cur ? { name: cur.name, city: cur.city, country: cur.country } : null,
@@ -1823,6 +1893,8 @@ function openVpnPanel(rect) {
   openOverlay('vpn', { anchor: rect, data: vpnPanelData() });
   vpnMeasure();
   vpnCheckIp();
+  pcScanRun();
+  pcWatch();
 }// Logs in to HTTP(S) VPN servers. A rejected login is not retried (that would loop).
 app.on('login', (e, _wc, details, authInfo, callback) => {
   if (!authInfo || !authInfo.isProxy) return;
@@ -4945,6 +5017,9 @@ async function settingsAction(name, arg) {
     case 'vpnToggle': return vpnSet({ on: !data.vpn.on });
     case 'vpnUse': return vpnSet({ on: true, current: String(arg) });
     case 'vpnAdd': return arg && typeof arg === 'object' ? vpnAddServer(arg) : { ok: false, error: 'Fill in the server details.' };
+    case 'vpnScan': await pcScanRun(true); return true;
+    case 'vpnAddLocal': return pcAddProxy(arg);
+    case 'vpnApp': return arg && typeof arg === 'object' ? pcAppAction(arg.id, arg.action) : false;
     case 'vpnRemove': {
       const s = data.vpn.servers.find((x) => x.id === String(arg));
       if (!s || !(await confirm(`Remove the VPN server “${s.name}”?`, 'Its address and login are deleted from Vanta.', 'Remove'))) return false;
@@ -5019,6 +5094,19 @@ function wireIpc() {
   ipcMain.on('ov:vpnToggle', fromOverlay(() => { if (overlayMode === 'vpn' && data.vpn.servers.length) vpnSet({ on: !data.vpn.on }); }));
   ipcMain.on('ov:vpnUse', fromOverlay((id) => { if (overlayMode === 'vpn') vpnSet({ on: true, current: String(id) }); }));
   ipcMain.on('ov:vpnPing', fromOverlay(() => { if (overlayMode === 'vpn') vpnMeasure(true); }));
+  ipcMain.on('ov:vpnApp', fromOverlay(async (id, action) => {
+    if (overlayMode !== 'vpn') return;
+    const r = await pcAppAction(id, action);
+    if (!r.ok && ui && !ui.isDestroyed()) ui.send('ui:toast', r.error);
+    if (r.ok && action === 'open') closeOverlay(false);
+    refreshVpnPanel();
+  }));
+  ipcMain.on('ov:vpnAddLocal', fromOverlay(async (port) => {
+    if (overlayMode !== 'vpn') return;
+    const r = await pcAddProxy(port);
+    if (!r.ok && ui && !ui.isDestroyed()) ui.send('ui:toast', r.error);
+    refreshVpnPanel();
+  }));
   ipcMain.on('ov:vpnSettings', fromOverlay(() => { closeOverlay(false); openSettings('vpn'); }));
 
   ipcMain.on('ui:workspaceMenu', fromUI((rect) => { if (overlayMode === 'menu') closeOverlay(true); else openOverlay('menu', { anchor: rect, data: workspaceMenuData() }); }));

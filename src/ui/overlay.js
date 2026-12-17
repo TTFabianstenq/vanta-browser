@@ -803,6 +803,7 @@ function renderVpn(d, anchor, fresh) {
       <div class="card vpp" style="left:${left}px;top:${top}px;width:${w}px;max-height:${Math.max(260, window.innerHeight - top - 12)}px">
         <div class="vp-head"></div>
         <div class="vp-ip"></div>
+        <div class="vp-pc"></div>
         <div class="vp-tools"><label class="vp-search">${icon('search')}<input placeholder="Search country or city" spellcheck="false"></label>
           <button class="vp-sort" title="Sort">A–Z</button></div>
         <div class="vp-list"></div>
@@ -815,9 +816,11 @@ function renderVpn(d, anchor, fresh) {
     root.querySelector('[data-ping]').addEventListener('click', () => send('ov:vpnPing'));
     root.querySelector('[data-settings]').addEventListener('click', () => send('ov:vpnSettings'));
     root.querySelector('.vpp').addEventListener('click', (e) => {
-      const t = e.target.closest('[data-use],[data-country],[data-toggle],[data-eye],[data-add-own]');
+      const t = e.target.closest('[data-use],[data-country],[data-toggle],[data-eye],[data-add-own],[data-add-local],[data-app-id]');
       if (!t) return;
-      if (t.dataset.use) send('ov:vpnUse', t.dataset.use);
+      if (t.dataset.appId) { if (!t.disabled) { t.disabled = true; send('ov:vpnApp', t.dataset.appId, t.dataset.appAct); } }
+      else if (t.dataset.addLocal) { t.disabled = true; t.textContent = 'Adding…'; send('ov:vpnAddLocal', Number(t.dataset.addLocal)); }
+      else if (t.dataset.use) send('ov:vpnUse', t.dataset.use);
       else if (t.dataset.country) { const c = t.dataset.country; if (vp.open.has(c)) vp.open.delete(c); else vp.open.add(c); vpList(); }
       else if ('toggle' in t.dataset) send('ov:vpnToggle');
       else if ('eye' in t.dataset) { vp.showIp = !vp.showIp; vpIp(); }
@@ -825,15 +828,40 @@ function renderVpn(d, anchor, fresh) {
     });
     if (d.servers.length) input.focus();
   }
-  vpHead(); vpIp(); vpList();
+  vpHead(); vpIp(); vpPc(); vpList();
+}
+// VPN apps already on (they cover Vanta too) and proxy apps on this PC that can be added in one click.
+function vpPc() {
+  const el = root.querySelector('.vp-pc');
+  const pc = vp.data.pc || { vpns: [], proxies: [] };
+  let html = pc.vpns.map((v) => `<div class="vp-pcvpn">${icon('check')}<span><b>${esc(v.app)} is on</b>Your whole PC goes through it, Vanta included, so there’s nothing to set up here.${vp.data.on ? ' Vanta’s own VPN adds a second hop on top, which is slower.' : ''}</span></div>`).join('');
+  // VPN apps installed on this PC: a real switch where the app allows it, otherwise a button that opens it.
+  const apps = pc.apps || [];
+  if (apps.length) {
+    html += `<div class="vp-group" style="padding:4px 2px 0">VPN apps</div>${apps.map((a) => {
+      const state = a.busy ? (a.busy === 'on' ? 'Connecting…' : 'Disconnecting…') : a.on ? 'On · covers your whole PC' : 'Off';
+      const ctl = a.canToggle
+        ? `<button class="vp-switch${(a.busy ? a.busy === 'on' : a.on) ? ' on' : ''}${a.busy ? ' busy' : ''}" role="switch" aria-checked="${a.on}" title="Turn ${esc(a.name)} ${a.on ? 'off' : 'on'}" data-app-id="${esc(a.id)}" data-app-act="${a.on ? 'off' : 'on'}" ${a.busy ? 'disabled' : ''}></button>`
+        : `<button class="vp-btn" data-app-id="${esc(a.id)}" data-app-act="open" title="Turn it ${a.on ? 'off' : 'on'} in ${esc(a.name)}">${a.on ? 'Open app' : 'Turn on'}</button>`;
+      return `<div class="vp-pcproxy vp-pcapp${a.on ? ' on' : ''}"><span class="vp-name">${esc(a.name)}<small>${state}</small></span>${ctl}</div>`;
+    }).join('')}`;
+  }
+  if (pc.proxies.length) {
+    html += `<div class="vp-group" style="padding:4px 2px 0">Found on this PC</div>${pc.proxies.map((p) => `<div class="vp-pcproxy"><span class="vp-name">${esc(p.app)}<small>${esc(p.type.toUpperCase())} · ${esc(p.host)}:${esc(p.port)}</small></span><button class="vp-btn primary" data-add-local="${esc(p.port)}">Use</button></div>`).join('')}`;
+  }
+  if (!html && pc.scanned && !vp.data.servers.length) html = '<div class="vp-pcnone">No VPN app found on this PC. A VPN app like Mullvad, NordVPN or Proton VPN covers your whole PC, Vanta included, and shows up here so you can turn it on.</div>';
+  el.hidden = !html;
+  el.innerHTML = html;
 }
 function vpHead() {
   const d = vp.data;
   const cur = d.servers.find((s) => s.id === d.current);
   const place = cur ? [cur.city, cur.country].filter(Boolean).join(', ') || cur.name : '';
   const unreachable = d.on && d.state !== 'error' && cur && cur.latency === null;
-  const tone = d.on ? (d.state === 'error' || unreachable ? 'err' : 'on') : '';
-  const status = !d.servers.length ? 'No servers yet'
+  const pcVpn = !d.on && d.pc && d.pc.vpns.length ? d.pc.vpns[0].app : '';
+  const tone = d.on ? (d.state === 'error' || unreachable ? 'err' : 'on') : pcVpn ? 'on' : '';
+  const status = pcVpn ? `Protected by ${pcVpn}`
+    : !d.servers.length ? 'No servers yet'
     : !d.on ? 'Off. Sites see your own address.'
     : d.state === 'error' ? `Not working: ${d.error}`
     : cur && cur.latency === null ? `Can’t reach ${place}.`
@@ -847,9 +875,10 @@ function vpHead() {
 function vpIp() {
   const el = root.querySelector('.vp-ip');
   const ip = vp.data.ip || {};
-  if (!vp.data.servers.length) { el.hidden = true; return; }
+  const pcVpn = !!(vp.data.pc && vp.data.pc.vpns.length);
+  if (!vp.data.servers.length && !pcVpn) { el.hidden = true; return; }
   el.hidden = false;
-  const label = vp.data.on ? 'Your IP (as sites see it)' : 'Your real IP';
+  const label = vp.data.on || pcVpn ? 'Your IP (as sites see it)' : 'Your real IP';
   const value = ip.loading ? '<span class="vp-dim">Checking…</span>'
     : ip.error ? `<span class="vp-dim">${esc(ip.error)}</span>`
     : vp.showIp ? `<span class="vp-addr">${esc(ip.ip)}</span>${ip.place ? `<small>${esc(ip.place)}</small>` : ''}`
@@ -862,7 +891,8 @@ function vpList() {
   const list = root.querySelector('.vp-list');
   const keep = list.scrollTop;
   if (!d.servers.length) {
-    list.innerHTML = `<div class="vp-empty"><b>Set up your VPN</b><p>Add a proxy server from your VPN provider (HTTPS, SOCKS5 or HTTP).</p>
+    const covered = d.pc && d.pc.vpns.length;
+    list.innerHTML = `<div class="vp-empty"><b>${covered ? 'Want a separate VPN just for Vanta?' : 'Set up your VPN'}</b><p>Add a proxy server from your VPN provider (HTTPS, SOCKS5 or HTTP).</p>
       <div class="vp-btns"><button class="vp-btn primary" data-add-own>Add a server</button></div></div>`;
     return;
   }
