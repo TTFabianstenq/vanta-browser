@@ -5,6 +5,7 @@ const main = document.getElementById('main');
 const nav = document.getElementById('nav');
 const qEl = document.getElementById('q');
 let S = null;
+let pcScanAsked = false; // Settings › VPN asks for one scan of this PC when it's first shown
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = {
@@ -302,6 +303,27 @@ function sections() {
             if (v.state === 'error') return `Not working: ${esc(v.error)} Pages won’t load until it works again or you turn it off, so your real address is never exposed.`;
             return `On: browsing through ${esc(v.server)}. If the server stops working, pages stop loading instead of going around it.`;
           })(), () => (S.vpn.servers.length ? `<button class="switch${S.vpn.on ? ' on' : ''}" role="switch" aria-checked="${S.vpn.on}" data-action="vpnToggle" title="Turn the VPN ${S.vpn.on ? 'off' : 'on'}"></button>` : ''), { keywords: 'vpn proxy on off ip address location hide' }),
+        ] },
+        { title: 'On this PC', rows: [
+          custom('VPN apps on this PC', (() => {
+            const pc = S.vpn.pc || { vpns: [], proxies: [] };
+            if (!pc.scanned) {
+              if (!pcScanAsked) { pcScanAsked = true; api.action('vpnScan').then(refresh); }
+              return 'Looking for VPN and proxy apps on this PC…';
+            }
+            const parts = pc.vpns.map((v) => `<b>${esc(v.app)} is on.</b> It sends your whole PC through it, Vanta included, so there’s nothing to add here.`);
+            if (!parts.length && !(pc.apps || []).length && !pc.proxies.length) parts.push('No VPN app found on this PC. A VPN app like Mullvad, NordVPN or Proton VPN covers your whole PC, Vanta included, and shows up here so you can turn it on. Vanta also looks for proxy apps like Tor Browser that it can use.');
+            else if (!parts.length) parts.push('No VPN app is on right now.');
+            return parts.join(' ');
+          })(), () => `<button class="btn small" data-action="vpnScan">Scan again</button>`, { keywords: 'vpn scan detect find malwarebytes nordvpn proton tor proxy app pc computer' }),
+          ...((S.vpn.pc && S.vpn.pc.apps) || []).map((a) => custom(a.name,
+            a.busy ? (a.busy === 'on' ? 'Connecting…' : 'Disconnecting…') : a.on ? 'On. Your whole PC goes through it, Vanta included.' : a.canToggle ? 'Off. Turn it on here, or in the app.' : 'Off. Turn it on in the app; Vanta notices when it connects.',
+            () => (a.canToggle
+              ? `<button class="switch${(a.busy ? a.busy === 'on' : a.on) ? ' on' : ''}" role="switch" aria-checked="${a.on}" title="Turn ${esc(a.name)} ${a.on ? 'off' : 'on'}" data-action="vpnApp" data-arg="${esc(JSON.stringify({ id: a.id, action: a.on ? 'off' : 'on' }))}" ${a.busy ? 'disabled' : ''}></button>`
+              : `<button class="btn small" data-action="vpnApp" data-arg="${esc(JSON.stringify({ id: a.id, action: 'open' }))}">${a.on ? 'Open app' : 'Turn on'}</button>`),
+            { keywords: 'vpn app malwarebytes nordvpn mullvad proton warp turn on off' })),
+          ...((S.vpn.pc && S.vpn.pc.proxies) || []).map((p) => custom(p.app, `${esc(p.type.toUpperCase())} proxy running on this PC at ${esc(p.host)}:${esc(p.port)}. Use it as Vanta’s VPN.`,
+            () => `<button class="btn small primary" data-action="vpnAddLocal" data-arg="${esc(JSON.stringify(p.port))}">Use</button>`, { keywords: 'vpn proxy tor socks5 local' })),
         ] },
         { title: 'Your servers', rows: [
           custom('Servers', '', () => {
@@ -753,7 +775,7 @@ async function set(key, value) {
   await refresh();
 }
 const ACTION_TOASTS = {
-  vpnRemove: 'Server removed', desktopShortcut: 'Vanta is on your desktop',
+  vpnRemove: 'Server removed', desktopShortcut: 'Vanta is on your desktop', vpnScan: 'Scan finished',
   safetyFixShields: 'Protections turned back on', safetyEnable: 'Automatic updates are on', exceptionRemove: 'Removed',
   removeShieldsDown: 'Shields are back up for that site', clearPermissions: 'Permissions forgotten', removePermission: 'Permission forgotten',
   resetStats: 'Stats reset', resetSettings: 'Settings reset to defaults', exportBookmarks: 'Bookmarks exported', chooseDownloadDir: 'Download folder changed',
@@ -843,6 +865,8 @@ main.addEventListener('click', async (e) => {
     else if (name === 'uploadFont') { if (r && r.ok) toast(`Now using “${r.name}”`); else if (r && r.error) toast(r.error); }
     else if (name === 'clearBloat') toast(r && r.ok ? (r.freed >= 1048576 ? `Cleared ${fmtBytes(r.freed)} of bloat` : 'Already clean. Nothing to clear.') : 'Couldn’t clear everything. Try again.');
     else if (name === 'removeFont') { if (r) toast('Font removed'); }
+    else if (name === 'vpnApp') { if (r && r.error) toast(r.error); }
+    else if (name === 'vpnAddLocal') toast(r && r.ok ? 'Added. The VPN is on.' : (r && r.error) || 'Couldn’t add it');
     else if (name === 'uploadWallpaper' && r && r.ok) toast('Wallpaper set');
     else if ((name === 'extImportFolder' || name === 'extImportFile') && r && r.ok) toast(`Added “${r.name}”`);
     else if (name === 'removeWallpaper' && r) toast('Wallpaper removed');
