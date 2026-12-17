@@ -213,7 +213,7 @@ function sections() {
           toggle('ntpClock24', '24-hour clock', 'Show 21:06 instead of 9:06 PM.', 'time format military'),
           toggle('ntpGreeting', 'Greeting', '“Good evening” before the date.'),
           toggle('ntpSearch', 'Search box', ''),
-          toggle('ntpTopSites', 'Shortcuts', 'Your custom shortcuts and most-visited sites.', 'top sites shortcuts most visited'),
+          toggle('ntpTopSites', 'Shortcuts', 'The shortcuts you add to the new tab page.', 'top sites shortcuts most visited'),
           toggle('ntpStats', 'Privacy stats', 'How many trackers Vanta has blocked for you.'),
           toggle('ntpTips', 'Tips', 'A keyboard tip under the stats.'),
           toggle('ntpAurora', 'Animate the aurora', 'For the Aurora wallpaper. Turn off to keep it still.', 'animation motion'),
@@ -455,7 +455,7 @@ function sections() {
             () => '<div class="btns"><button class="btn primary" data-action="openSupport">Support on Ko-fi</button></div>', { keywords: 'donate donation support kofi ko-fi tip money coffee' }),
           custom('Privacy policy', 'Vanta collects none of your data. Read exactly what it stores on your PC, what it connects to, and how to export or delete it.',
             () => '<button class="btn" data-action="openPrivacy">Read it</button>', { keywords: 'privacy policy gdpr legal data' }),
-          custom('Version', `<span class="mono">Vanta Beta · Chromium ${esc(S.versions.chrome)} · Electron ${esc(S.versions.electron)} · Node ${esc(S.versions.node)}</span>`, () => ''),
+          custom('Version', `<span class="mono">Vanta Early Beta · Chromium ${esc(S.versions.chrome)} · Electron ${esc(S.versions.electron)} · Node ${esc(S.versions.node)}</span>`, () => ''),
           custom('Copyright & license', 'Copyright © 2026 The Vanta Authors. Vanta is free, open-source software under the MIT License: anyone can read, check and change its code. Built on Chromium and Electron, which have their own open-source licenses (in Vanta’s install folder).',
             () => `<div class="btns">${S.license ? '<button class="btn" id="show-license">View license</button>' : ''}<button class="btn" data-action="openThirdParty">Other licenses</button></div>`, { keywords: 'license mit copyright open source legal' }),
           ...(S.license ? [custom('', '', () => `<pre class="license-text" id="license-text" hidden>${esc(S.license)}</pre>`, { block: true })] : []),          custom('Updates', updateText(), updateButton, { keywords: 'update upgrade new version automatic' }),
@@ -665,7 +665,7 @@ function render() {
   }
   document.documentElement.style.setProperty('--accent', S.theme.a);
   document.documentElement.style.setProperty('--accent2', S.theme.b);
-  document.getElementById('side-foot').textContent = 'Vanta Beta';
+  document.getElementById('side-foot').textContent = 'Vanta Early Beta';
   applySearch();
   main.scrollTop = keepScroll;
   spy();

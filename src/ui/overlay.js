@@ -423,7 +423,7 @@ function renderFeedback({ info }) {
   let kind = 'bug';
   root.innerHTML = `<div class="backdrop dim"></div>
   <div class="card fb">
-    <div class="fb-head"><span class="fb-ic">${icon('chat')}</span><div><b>Send feedback</b><small>Vanta is in beta. Tell us what’s broken or what you’d like.</small></div><button class="fb-x" title="Close (Esc)">${icon('x')}</button></div>
+    <div class="fb-head"><span class="fb-ic">${icon('chat')}</span><div><b>Send feedback</b><small>Vanta is in early beta. Tell us what’s broken or what you’d like.</small></div><button class="fb-x" title="Close (Esc)">${icon('x')}</button></div>
     <div class="fb-kinds">${[['bug', 'Something’s broken'], ['idea', 'Idea'], ['other', 'Other']].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
     <textarea id="fb-msg" maxlength="5000" placeholder="${FB_HINT.bug}"></textarea>
     <input id="fb-email" type="email" maxlength="200" spellcheck="false" placeholder="Your email (optional, only if you’d like a reply)">
@@ -455,7 +455,7 @@ window.vanta.on('ov:feedbackResult', (r) => {
   const st = document.getElementById('fb-status'); const btn = document.getElementById('fb-send');
   if (!st || !btn) return;
   if (r && r.ok) {
-    root.querySelector('.fb').innerHTML = `<div class="fb-done"><span class="fb-ic big">${icon('check')}</span><b>Thanks! Your feedback was sent.</b><small>It really helps while Vanta is in beta.</small></div>`;
+    root.querySelector('.fb').innerHTML = `<div class="fb-done"><span class="fb-ic big">${icon('check')}</span><b>Thanks! Your feedback was sent.</b><small>It really helps while Vanta is in early beta.</small></div>`;
     setTimeout(() => { if (mode === 'feedback') close(); }, 1800);
   } else { st.className = 'fb-status err'; st.textContent = (r && r.error) || 'Couldn’t send it.'; btn.disabled = false; }
 });
