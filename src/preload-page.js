@@ -19,6 +19,7 @@ if (location.protocol === 'vanta:') {
   if (location.host === 'newtab' && window === window.top) {
     api.saveShortcut = (s) => ipcRenderer.invoke('page:shortcutSave', { id: s && s.id ? String(s.id) : '', title: String((s && s.title) || ''), url: String((s && s.url) || '') });
     api.removeShortcut = (id) => ipcRenderer.invoke('page:shortcutRemove', String(id));
+    api.orderShortcuts = (ids) => ipcRenderer.invoke('page:shortcutOrder', (Array.isArray(ids) ? ids : []).map(String));
     api.tileAction = (action, url) => ipcRenderer.send('page:tileAction', String(action), String(url));
     api.custom = {
       get: () => ipcRenderer.invoke('page:customGet'),
@@ -63,14 +64,15 @@ if (location.protocol === 'vanta:') {
     // The shield reports removed ads through a DOM event whose name page scripts can't guess.
     const evt = `v${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
     document.addEventListener(evt, (e) => { const n = Number(e.detail) || 0; if (n > 0 && n < 50) ipcRenderer.send('yt:blocked', n); }, true);
-    try { contextBridge.executeInMainWorld({ func: ytShield, args: [evt] }); } catch { /* frame gone */ }
+    try { contextBridge.executeInMainWorld({ func: ytShield, args: [evt, !(Array.isArray(cfg.adScripts) && cfg.adScripts.length)] }); } catch { /* frame gone */ }
   }
   if (window === window.top && /^https?:$/.test(location.protocol)) setupPasswordManager();
 }
 
 /*
  * YouTube shield. Runs in YouTube's main world before any YouTube script.
- * 1. Strips ad data out of player responses (inline JSON, fetch/XHR responses, JSON.parse) so the
+ * 1. Only when the filter lists have no YouTube fixes of their own (pruneData; both at once get in each
+ *    other's way): strips ad data out of player responses (inline JSON, fetch/XHR responses, JSON.parse) so the
  *    player never schedules ads — there are no blocked ad requests for YouTube to notice.
  * 2. Fallback: if an ad still starts (e.g. server-inserted), mutes it, jumps to its end and presses Skip.
  * 3. Removes the "ad blockers are not allowed" pop-up if it ever appears, and resumes playback.
@@ -118,7 +120,7 @@ function rejectGoogleConsent() {
   if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
 }
 
-function ytShield(evt) {
+function ytShield(evt, pruneData) {
   let removed = 0;
   const report = () => { if (removed) { document.dispatchEvent(new CustomEvent(evt, { detail: removed })); removed = 0; } };
   setInterval(report, 4000);
@@ -165,6 +167,7 @@ function ytShield(evt) {
   const realToString = Function.prototype.toString;
   Function.prototype.toString = disguise((t, self, args) => Reflect.apply(t, realOf.get(self) || self, args), realToString);
 
+  if (pruneData) {
   // JSON.parse — catches inline/serialized player responses.
   const realParse = JSON.parse;
   JSON.parse = disguise((t, self, args) => {
@@ -194,6 +197,7 @@ function ytShield(evt) {
         set: (v) => { Object.defineProperty(window, name, { value: pruneAll(v), writable: true, enumerable: true, configurable: false }); },
       });
     } catch { /* already defined */ }
+  }
   }
 
   // ── fallback: skip any ad that still plays ──
@@ -241,8 +245,10 @@ function ytShield(evt) {
     const v = document.querySelector('#movie_player video');
     if (v && v.paused) v.play().catch(() => {});
   };
-  // ── YouTube's ad-blocker hold: with the ad gone, the player sits black for about as long as the ad
-  // would have run (no video loaded at all). Asking the player to load the same video again skips the hold.
+  // ── start times in links ──
+  // Never make the player load a video again when it seems stuck: the filter lists' own YouTube fixes answer
+  // a reload with another reload, and the video never starts. After a removed ad YouTube may wait a few
+  // seconds before it plays; that passes on its own.
   // YouTube drops ?t= from the address right after loading, so remember each link's start time up front.
   const parseT = (raw) => {
     raw = String(raw || '');
@@ -267,16 +273,12 @@ function ytShield(evt) {
       }, history[k]);
     } catch { /* ignore */ }
   }
-  const nudged = new Map(); // video id -> times nudged
   const jumped = new Set(); // video ids whose link time we've checked
-  const stuckSince = new Map();
   setInterval(() => {
     try {
       if (!/^\/watch/.test(location.pathname) || document.visibilityState !== 'visible') return;
-      const qs = new URLSearchParams(location.search);
-      if (qs.has('list')) return; // reloading on its own would drop the playlist
       const p = document.querySelector('#movie_player');
-      if (!p || typeof p.getPlayerState !== 'function' || typeof p.getVideoData !== 'function' || typeof p.loadVideoById !== 'function') return;
+      if (!p || typeof p.getPlayerState !== 'function' || typeof p.getVideoData !== 'function') return;
       if (p.classList.contains('ad-showing') || p.classList.contains('ended-mode')) return;
       const id = (p.getVideoData() || {}).video_id;
       if (!id) return;
@@ -288,19 +290,6 @@ function ytShield(evt) {
         const now = Number(p.getCurrentTime()) || 0;
         if (now < 8 && want - now > 3 && typeof p.seekTo === 'function') p.seekTo(want, true);
       }
-      if (nudged.has(id)) return;
-      const v = p.querySelector('video');
-      const empty = !v || v.readyState === 0;
-      // 'Unstarted' or 'buffering' with nothing loaded. Only once per video: each reload restarts the hold.
-      if (!((st === -1 || st === 3) && empty)) { stuckSince.delete(id); return; }
-      const since = stuckSince.get(id) || Date.now();
-      stuckSince.set(id, since);
-      if (Date.now() - since < 1500) return;
-      nudged.set(id, 1);
-      // Keep the link's start time: ?t=90, ?t=90s or ?t=1h2m3s. Fall back to where the player already is.
-      let t = parseT(qs.get('t') || qs.get('start')) || startFor.get(id) || 0;
-      if (!t && typeof p.getCurrentTime === 'function') t = Number(p.getCurrentTime()) || 0;
-      p.loadVideoById({ videoId: id, startSeconds: t });
     } catch { /* never break the page */ }
   }, 500);
 
@@ -320,12 +309,26 @@ function setupPasswordManager() {
   const USER_TYPES = new Set(['text', 'email', 'tel', '']);
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const scopeOf = (el) => el.form || el.closest('form') || document;
-  const passwordsIn = (scope) => [...scope.querySelectorAll('input[type="password"]')].filter((p) => !p.disabled && visible(p));
+  // "Show password" turns the field into a normal text field, and some sites build their fields where a
+  // normal search of the page can't see them. So fields that were a password field, and the ones you
+  // typed a password in, are remembered.
+  const wasPassword = new WeakSet();
+  const typedIn = new Set();
+  const isPassword = (el) => el.type === 'password' || wasPassword.has(el);
+  const within = (scope, el) => { for (let n = el; n; n = n.getRootNode().host) if (scope.contains(n)) return true; return false; };
+  const passwordsIn = (scope) => {
+    const found = [...scope.querySelectorAll('input')].filter(isPassword);
+    for (const el of typedIn) { if (!el.isConnected) typedIn.delete(el); else if (!found.includes(el) && within(scope, el)) found.push(el); }
+    return found.filter((p) => !p.disabled && visible(p));
+  };
+  const targetOf = (e) => (e.composedPath && e.composedPath()[0]) || e.target;
   const usernameFor = (scope, pw) => {
-    const inputs = [...scope.querySelectorAll('input')].filter((i) => USER_TYPES.has(i.type) && !i.disabled && !i.readOnly && visible(i));
+    const inputs = [...scope.querySelectorAll('input')].filter((i) => USER_TYPES.has(i.type) && !isPassword(i) && !i.disabled && !i.readOnly && visible(i));
+    const named = (list) => list.find((i) => /user|email|login|account|phone/i.test(`${i.autocomplete} ${i.name} ${i.id} ${i.type}`));
+    if (pw && pw.getRootNode() !== scope.getRootNode()) return named(inputs) || null; // which one comes before it can't be told
     const before = pw ? inputs.filter((i) => i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING) : inputs;
     const pool = before.length ? before : inputs;
-    return pool.find((i) => /user|email|login|account|phone/i.test(`${i.autocomplete} ${i.name} ${i.id} ${i.type}`)) || pool[pool.length - 1] || null;
+    return named(pool) || pool[pool.length - 1] || null;
   };
   const isNewPasswordField = (el, scope) => el.autocomplete === 'new-password' || passwordsIn(scope).length >= 2
     || /sign.?up|register|create|new.?pass|join/i.test(`${el.name} ${el.id} ${scope === document ? '' : `${scope.id} ${scope.getAttribute('action') || ''}`}`);
@@ -343,7 +346,7 @@ function setupPasswordManager() {
   };
   const kindOf = (el) => {
     if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly) return null;
-    if (el.type === 'password') return 'password';
+    if (isPassword(el)) return 'password';
     if (!USER_TYPES.has(el.type)) return null;
     const scope = scopeOf(el);
     const pws = passwordsIn(scope);
@@ -360,17 +363,19 @@ function setupPasswordManager() {
     const r = el.getBoundingClientRect();
     ipcRenderer.send('pw:focus', { x: r.left, y: r.top, w: r.width, h: r.height, kind, newPassword: kind === 'password' && isNewPasswordField(el, scopeOf(el)) });
   };
-  document.addEventListener('focusin', (e) => { if (!filling && e.isTrusted) offer(e.target); }, true);
+  document.addEventListener('focusin', (e) => { const el = targetOf(e); if (el instanceof HTMLInputElement && el.type === 'password') wasPassword.add(el); if (!filling && e.isTrusted) offer(el); }, true);
   // Clicking a field that already has focus (e.g. autofocused on load) brings the picker back.
   document.addEventListener('pointerdown', (e) => {
-    if (e.isTrusted && e.target === document.activeElement) setTimeout(() => { if (document.activeElement === e.target) offer(e.target); }, 0);
+    const host = e.target, el = targetOf(e);
+    if (e.isTrusted && host === document.activeElement) setTimeout(() => { if (document.activeElement === host) offer(el); }, 0);
   }, true);
-  document.addEventListener('focusout', (e) => { if (e.target === current) ipcRenderer.send('pw:blur'); }, true);
+  document.addEventListener('focusout', (e) => { if (targetOf(e) === current) ipcRenderer.send('pw:blur'); }, true);
 
   const setValue = (el, value) => {
     filling = true;
     try { el.focus(); } finally { filling = false; }
     el.value = value;
+    if (isPassword(el)) typedIn.add(el);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
@@ -386,8 +391,8 @@ function setupPasswordManager() {
       if (d.generated) lastGenerated = d.password;
       return;
     }
-    const pw = current.type === 'password' ? current : pws[0];
-    const user = current.type === 'password' ? usernameFor(scope, pw) : current;
+    const pw = isPassword(current) ? current : pws[0];
+    const user = isPassword(current) ? usernameFor(scope, pw) : current;
     if (user && user !== pw && typeof d.username === 'string' && d.username) setValue(user, d.username);
     if (pw) setValue(pw, d.password);
   });
@@ -405,31 +410,74 @@ function setupPasswordManager() {
   // user actually clicked or typed within the last few seconds.
   let lastGesture = 0;
   for (const t of ['pointerdown', 'keydown']) document.addEventListener(t, (e) => { if (e.isTrusted) lastGesture = Date.now(); }, true);
-  const userActed = () => Date.now() - lastGesture < 3000 && (!navigator.userActivation || navigator.userActivation.isActive);
-  const capture = (scope) => {
-    if (!userActed()) return;
+  const userActed = () => Date.now() - lastGesture < 3000;
+  let typedUser = ''; // the last account name you typed, for sites where it isn't next to the password
+  document.addEventListener('input', (e) => {
+    const el = targetOf(e);
+    if (!e.isTrusted || !(el instanceof HTMLInputElement)) return;
+    if (el.type === 'password') wasPassword.add(el);
+    if (isPassword(el)) typedIn.add(el);
+    else if (USER_TYPES.has(el.type) && looksLikeLogin(el)) typedUser = el.value.slice(0, 200);
+  }, true);
+  // What would be saved. Read during your click or key press, before the page can clear or remove the fields.
+  const read = (scope) => {
+    if (!userActed()) return null;
     const pws = passwordsIn(scope);
     const pw = pws.find((p) => p.value);
-    if (!pw) return;
+    if (!pw) return null;
     const newPws = pws.filter((p) => p.value && p.autocomplete !== 'current-password');
     const password = (newPws.length > 1 ? newPws[newPws.length - 1] : pw).value;
     const user = usernameFor(scope, pws[0]);
-    ipcRenderer.send('pw:submitted', { username: user ? user.value : '', password, generated: password === lastGenerated });
+    return { username: (user && user.value) || typedUser, password, generated: password === lastGenerated };
   };
+  const capture = (scope) => { const got = read(scope); if (got) ipcRenderer.send('pw:submitted', got); };
+  // Clicked something that may or may not be the sign-in button. It was one if the password field goes
+  // away soon after, or the page moves on (Vanta itself sees that).
+  let watching = 0;
+  const maybe = (scope) => {
+    const got = read(scope);
+    if (!got) return;
+    const pws = passwordsIn(scope);
+    ipcRenderer.send('pw:submitted', { ...got, maybe: true });
+    clearInterval(watching);
+    const until = Date.now() + 8000;
+    watching = setInterval(() => {
+      if (Date.now() > until) { clearInterval(watching); return; }
+      if (pws.some((p) => p.isConnected && visible(p))) return;
+      clearInterval(watching);
+      ipcRenderer.send('pw:submitted', got);
+    }, 250);
+  };
+  const NOT_SIGN_IN = /\b(show|hide|reveal|toggle|visib\w*|eye|forgot\w*|reset|cancel|close|back|clear|generate|copy|help)\b/i;
+  const words = (el) => `${(el.innerText || el.value || '').slice(0, 60)} ${el.getAttribute('aria-label') || ''} ${el.title || ''}`.trim();
   // No 'submit' listener on purpose: a page script can fire one at any time. Only your own click on a
   // button in the form, or your own Enter key in it, counts as signing in.
   document.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
-    const b = e.target instanceof Element && e.target.closest('button, input[type="submit"], [role="button"]');
-    if (!b) return;
+    const path = e.composedPath().filter((x) => x instanceof Element);
+    const b = path.find((x) => x.matches('button, input[type="submit"], input[type="image"], input[type="button"], [role="button"]'));
+    if (!b) {
+      // Not a real button: a styled box or a link that runs a script. Fields and links to elsewhere don't sign you in.
+      const el = path[0];
+      if (!el || !typedIn.size || path.some((x) => x.matches('input, textarea, select, label, a[href]:not([href^="#"]):not([href^="javascript:"]):not([href=""])'))) return;
+      maybe(scopeOf(el));
+      return;
+    }
     const scope = scopeOf(b);
-    if (passwordsIn(scope).length) setTimeout(() => capture(scope), 0);
-    else if (userActed() && current && current.isConnected && !passwordsIn(document).length) noteUsername(current);
+    if (passwordsIn(scope).length) {
+      const submits = b.form && (b.type === 'submit' || b.type === 'image');
+      const label = words(b);
+      if (submits) capture(scope);
+      else if (NOT_SIGN_IN.test(label)) return;          // "show password", "forgot password?"
+      else if (label) capture(scope);
+      else maybe(scope);                                 // a button with only a picture on it
+    } else if (userActed() && current && current.isConnected && !passwordsIn(document).length) noteUsername(current);
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (!e.isTrusted || e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
-    if (e.target.type === 'password' || passwordsIn(scopeOf(e.target)).length) capture(scopeOf(e.target));
-    else noteUsername(e.target);
+    const el = targetOf(e);
+    if (!e.isTrusted || e.key !== 'Enter' || !(el instanceof HTMLInputElement)) return;
+    if (isPassword(el) || passwordsIn(scopeOf(el)).length) capture(scopeOf(el));
+    else noteUsername(el);
   }, true);
 }
 

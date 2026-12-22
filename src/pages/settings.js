@@ -172,7 +172,7 @@ function sections() {
         ] },
         { title: 'Toolbar buttons', rows: [
           custom('Show in the toolbar', 'Hidden buttons still work from the ⋮ menu and their shortcuts.', () => {
-            const items = [['tbReload', 'Reload'], ['tbForward', 'Forward'], ['tbShields', 'Shields'], ['tbStar', 'Bookmark star'], ['tbExtensions', 'Extensions'], ['tbSplit', 'Split view'], ['tbVpn', 'VPN'], ['tbPalette', 'Command palette']];
+            const items = [['tbReload', 'Reload'], ['tbForward', 'Forward'], ['tbShields', 'Shields'], ['tbStar', 'Bookmark star'], ['tbExtensions', 'Extensions'], ['tbSplit', 'Split view'], ['tbSound', 'Sound manager'], ['tbVpn', 'VPN'], ['tbPalette', 'Command palette']];
             return `<div class="chips">${items.map(([k, l]) => `<button class="chip${s[k] ? ' on' : ''}" data-toggle="${k}" aria-pressed="${!!s[k]}">${s[k] ? icon('check') : ''}${esc(l)}</button>`).join('')}</div>`;
           }, { block: true, keywords: 'toolbar buttons hide show reload forward star extensions split palette shields' }),
         ] },
@@ -193,13 +193,20 @@ function sections() {
               </div>`;
           }, { block: true, keywords: 'font typeface text custom upload ttf otf woff typography' }),
         ] },
+        { title: 'Motion and sound', rows: [
+          toggle('motion', 'Animations', 'Tabs slide, menus spring open, and the new tab page comes together. Turn off for no movement.', 'animation motion reduce effects'),
+          toggle('sounds', 'Sounds', 'Soft sounds when tabs open and close, downloads finish or the VPN connects. Silent while something is playing and in do not disturb.', 'sound audio effects mute'),
+          ...(s.sounds ? [seg('soundVolume', 'Sound volume', 'You hear a sample when you choose.', [['quiet', 'Quiet'], ['normal', 'Normal'], ['loud', 'Loud']])] : []),
+        ] },
         { title: 'Layout', rows: [
+          seg('pageFrame', 'Web pages', 'Floating gives pages round corners and a small margin. Edge to edge uses every pixel.', [['floating', 'Floating'], ['edge', 'Edge to edge']]),
+          toggle('siteTint', 'Color from the website', 'The light behind your tabs takes on the site’s own color.', 'tint theme color glow'),
           toggle('verticalTabs', 'Vertical tabs', 'Show tabs in a sidebar instead of across the top. Shortcut: Ctrl+Shift+S.', 'sidebar'),
           toggle('bookmarksBar', 'Show bookmarks bar', 'Shortcut: Ctrl+Shift+B.'),
         ] },
         { title: 'New tab page', rows: [
           custom('Wallpaper', '', () => {
-            const W = [['aurora', 'Aurora', 'Moving glow'], ['mesh', 'Mesh', 'Your accent colors'], ['dusk', 'Dusk', ''], ['ocean', 'Ocean', ''], ['solid', 'Plain', 'Just the theme color']];
+            const W = [['aurora', 'Aurora', 'Northern lights'], ['nebula', 'Nebula', 'Clouds in space'], ['silk', 'Silk', 'Ribbons of light'], ['dusk', 'Dusk', 'Sunset at sea'], ['ocean', 'Ocean', 'Under water'], ['mesh', 'Mesh', 'Your accent colors'], ['solid', 'Plain', 'Just the theme color']];
             const cards = W.map(([id, name, note]) => `<button class="wall-card w-${id}${s.ntpWallpaper === id ? ' on' : ''}" data-set="ntpWallpaper" data-value="${id}"><span class="wc-prev"></span><span class="wc-name">${name}</span>${note ? `<span class="wc-note">${note}</span>` : ''}</button>`).join('');
             const img = S.hasWallpaper
               ? `<div class="wall-card w-image${s.ntpWallpaper === 'image' ? ' on' : ''}"><button class="wc-use" data-set="ntpWallpaper" data-value="image"><span class="wc-prev">${icon('appearance')}</span><span class="wc-name">Your image</span></button>
@@ -217,7 +224,7 @@ function sections() {
           toggle('ntpTopSites', 'Shortcuts', 'The shortcuts you add to the new tab page.', 'top sites shortcuts most visited'),
           toggle('ntpStats', 'Privacy stats', 'How many trackers Vanta has blocked for you.'),
           toggle('ntpTips', 'Tips', 'A keyboard tip under the stats.'),
-          toggle('ntpAurora', 'Animate the aurora', 'For the Aurora wallpaper. Turn off to keep it still.', 'animation motion'),
+          toggle('ntpAurora', 'Animate the wallpaper', 'Turn off to keep it still.', 'animation motion aurora live'),
         ] },
         { title: 'Advanced', rows: [
           seg('devtoolsTheme', 'Developer tools theme', 'Colors of the developer tools (F12). System follows Windows.', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']]),

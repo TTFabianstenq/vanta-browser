@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="ui.css">
 </head>
 <body>
+  <div id="ambient" aria-hidden="true"></div>
   <header id="tabstrip">
     <div id="brand" title="Vanta"><span class="logo"></span></div>
     <div id="tabs" role="tablist"></div>
@@ -30,9 +31,11 @@
       <span id="private-pill" hidden>Private</span>
       <button id="reader" class="icon-btn small" title="Reader view" hidden></button>
       <button id="star" class="icon-btn small" title="Bookmark (Ctrl+D)"></button>
+      <i id="load-bar" aria-hidden="true"></i>
     </div>
     <div id="ext-actions" hidden></div>
     <button id="b-ext" class="icon-btn" title="Extensions"></button>
+    <button id="b-sound" class="icon-btn" title="Sound manager"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <button id="b-vpn" class="icon-btn" title="VPN"></button>
     <button id="b-split" class="icon-btn" title="Split view (Ctrl+\)"></button>
     <button id="b-downloads" class="icon-btn" title="Downloads" hidden><svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/></svg></button>
@@ -65,9 +68,11 @@
       <div id="panes"></div>
     </div>
   </div>
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" hidden></div>
 
   <script src="icons.js"></script>
+  <script src="sound.js"></script>
+  <script src="../pages/drag.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

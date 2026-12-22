@@ -23,7 +23,8 @@ const read = (...p) => { try { return fs.readFileSync(path.join(...p), 'utf8'); 
 if (!MODE) {
   // ── The parent: one Vanta process per case, each on its own throwaway data folder. ──
   process.on('uncaughtException', (e) => errs.push(String(e.stack)));
-  const runChild = (mode, extra = []) => new Promise((resolve) => {
+  let lastExit = '';
+const runChild = (mode, extra = []) => new Promise((resolve) => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'vanta-start-'));
     fs.writeFileSync(path.join(base, 'vanta.json'), JSON.stringify({ settings: { restoreSession: false, autoUpdate: false, breachAlerts: false, safeBrowsing: false }, ...(mode === 'maximized' ? { window: { width: 1200, height: 800, maximized: true } } : {}) }));
     fs.writeFileSync(path.join(base, 'default-browser-asked'), '1');
@@ -31,10 +32,10 @@ if (!MODE) {
     const env = { ...process.env, VANTA_TEST_STARTUP: ['nopaint', 'hang', 'throw'].includes(mode) ? mode : '' };
     const p = cp.spawn(process.execPath, [__filename, `--mode=${mode}`, `--base=${base}`, ...extra, res], { stdio: 'ignore', env });
     const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 90000);
-    p.on('exit', () => {
+    p.on('exit', (code) => { lastExit = `exit code ${code}${fs.existsSync(`${res}.closed`) ? ', its window was closed by something outside the test' : ''}`; try { fs.rmSync(`${res}.closed`, { force: true }); } catch { /* none */ }
       clearTimeout(t); let r = null;
       try { r = JSON.parse(fs.readFileSync(res, 'utf8')); fs.rmSync(res, { force: true }); } catch { /* none */ }
-      if (!r) ok(`${mode}: child ran`, false, 'no result');
+      if (!r) ok(`${mode}: child ran`, false, `no result: ${lastExit}`);
       else { for (const [k, v] of Object.entries(r.checks)) out.checks[`${mode}: ${k}`] = v; if (r.errs) errs.push(...r.errs.map((e) => `${mode}: ${e}`)); out.info[mode] = r.info; }
       resolve();
     });
@@ -54,6 +55,7 @@ if (!MODE) {
   // ── A child: one real Vanta process. ──
   const base = argOf('base');
   app.setPath('userData', base);
+  app.on('browser-window-created', (_e, w) => w.on('close', () => { try { fs.writeFileSync(`${OUT}.closed`, '1'); } catch { /* gone */ } }));
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   // Every program Vanta starts, by name.
   const started = [];

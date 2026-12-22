@@ -94,6 +94,8 @@ function generatePassword(len = 20) {
   return chars.join('');
 }
 
+const LOCKED = 'Your saved passwords can’t be opened right now. Try again in a moment.';
+
 class Vault {
   constructor(file) {
     this.file = file;
@@ -107,9 +109,14 @@ class Vault {
     if (this.loaded) return;
     this.loaded = true;
     let buf;
-    try { buf = fs.readFileSync(this.file); } catch { return; } // no vault yet
+    try { buf = fs.readFileSync(this.file); } catch (e) {
+      if (e.code === 'ENOENT') { this.error = null; return; } // no vault yet
+      // There is one, but Windows won't let Vanta read it right now (an antivirus scan, say). Try again
+      // later; until then nothing may be saved, or the empty list would replace your passwords.
+      this.loaded = false; this.error = LOCKED; return;
+    }
     // Windows' encryption not ready (yet): try again later instead of declaring the vault unreadable.
-    if (!this.available()) { this.loaded = false; this.error = 'Your saved passwords can’t be opened right now. Try again in a moment.'; return; }
+    if (!this.available()) { this.loaded = false; this.error = LOCKED; return; }
     this.error = null;
     try {
       const data = JSON.parse(safeStorage.decryptString(buf));
@@ -123,6 +130,7 @@ class Vault {
     }
   }
   save() {
+    if (!this.loaded) throw new Error(this.error || LOCKED);
     if (!this.available()) throw new Error('Encryption is not available on this system');
     const enc = safeStorage.encryptString(JSON.stringify({ v: 1, entries: this.entries, never: this.never, breachCheckedAt: this.breachCheckedAt || 0 }));
     const tmp = `${this.file}.tmp`;

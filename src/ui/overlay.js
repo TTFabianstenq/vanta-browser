@@ -34,6 +34,7 @@ window.vanta.on('ov:open', (payload) => {
   else if (mode === 'site') renderSite(payload.data, payload.anchor);
   else if (mode === 'feedback') renderFeedback(payload);
   else if (mode === 'downloads') renderDownloads(payload.data, payload.anchor, true);
+  else if (mode === 'mixer') renderMixer(payload.data, payload.anchor, true);
 });
 
 // ── downloads panel (the ↓ button) ──
@@ -138,6 +139,109 @@ function dlSummary(items) {
   const tot = live.reduce((a, x) => a + x.total, 0), rec = live.reduce((a, x) => a + x.received, 0);
   return `${live.every((x) => x.paused) ? 'Paused' : 'Downloading'} ${live.length} file${live.length === 1 ? '' : 's'}${tot && live.every((x) => x.total) ? ` · ${Math.round((rec / tot) * 100)}%` : ''}`;
 }
+
+// ── sound manager (the speaker button) ──
+let mxHold = null; // the slider you're holding: updates leave it alone
+const mxSlider = (key, v, label, off) => `<input class="mx-range" type="range" min="0" max="100" step="1" value="${Math.round(v * 100)}" data-key="${key}" style="--p:${Math.round(v * 100)}%" aria-label="${esc(label)}"${off ? ' disabled' : ''}>`;
+const mxShape = (d) => JSON.stringify([d.tabs.map((t) => [t.id, t.favicon, t.private, t.canPlay, t.fixed]), d.own.on]);
+function mxRow(t) {
+  const fav = t.private ? icon('mask') : t.favicon ? `<img src="${esc(t.favicon)}" alt="">` : icon('globe');
+  return `<div class="mx-row" data-id="${t.id}">
+    <button class="mx-fav" data-act="go" title="Go to this tab">${fav}<span class="mx-eq"><i></i><i></i><i></i></span></button>
+    <div class="mx-mid">
+      <button class="mx-name" data-act="go" title="Go to this tab"><b></b><small></small></button>
+      <div class="mx-vol">${mxSlider(t.id, t.volume, 'Volume of this tab', t.fixed)}<span class="mx-pct"></span></div>
+    </div>
+    <div class="mx-bs">
+      ${t.canPlay ? '<button class="mx-b" data-act="play"></button>' : ''}
+      <button class="mx-b" data-act="solo" title="Only this one (again: everyone back)">${icon('focus')}</button>
+      <button class="mx-b" data-act="mute"></button>
+    </div>
+  </div>`;
+}
+function mxPatch(d) {
+  const set = (el, k, v) => { if (el && el[k] !== v) el[k] = v; };
+  const ic = (b, name, title) => { if (b && b.dataset.i !== name) { b.dataset.i = name; b.innerHTML = icon(name); } if (b) set(b, 'title', title); };
+  const slide = (key, v) => {
+    const r = root.querySelector(`.mx-range[data-key="${key}"]`);
+    if (!r || mxHold === r) return;
+    const n = String(Math.round(v * 100));
+    if (r.value !== n) r.value = n;
+    r.style.setProperty('--p', `${n}%`);
+    const p = r.parentElement.querySelector('.mx-pct'); if (p && !p.dataset.fixed) set(p, 'textContent', `${n}%`);
+  };
+  const card = root.querySelector('.mixer');
+  card.classList.toggle('silent', d.muteAll);
+  const live = d.tabs.filter((t) => t.audible).length;
+  set(card.querySelector('.dl-sub'), 'textContent', d.muteAll ? 'Everything is muted' : live ? `${live} tab${live === 1 ? '' : 's'} playing` : 'Nothing is playing');
+  ic(card.querySelector('[data-act="muteAll"]'), d.muteAll ? 'muted' : 'sound', d.muteAll ? 'Unmute everything' : 'Mute everything');
+  card.querySelector('[data-act="muteAll"]').classList.toggle('on', d.muteAll);
+  slide('master', d.master);
+  for (const t of d.tabs) {
+    const row = root.querySelector(`.mx-row[data-id="${t.id}"]`);
+    if (!row) continue;
+    row.classList.toggle('playing', t.audible);
+    row.classList.toggle('muted', t.muted);
+    row.classList.toggle('here', t.active);
+    set(row.querySelector('.mx-name b'), 'textContent', t.title);
+    set(row.querySelector('.mx-name small'), 'textContent', t.sub);
+    if (t.fixed) { const p = row.querySelector('.mx-pct'); p.dataset.fixed = '1'; set(p, 'textContent', 'Mute only'); p.title = 'This site makes its sound in a way that can only be muted'; }
+    slide(t.id, t.volume);
+    ic(row.querySelector('[data-act="play"]'), t.playing ? 'pause' : 'play', t.playing ? 'Pause' : 'Play');
+    ic(row.querySelector('[data-act="mute"]'), t.muted ? 'muted' : 'sound', t.muted ? 'Unmute' : 'Mute');
+    row.querySelector('[data-act="mute"]').classList.toggle('on', t.muted);
+  }
+  root.querySelectorAll('.mx-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === d.own.volume));
+}
+function renderMixer(d, anchor, fresh) {
+  if (!d) return;
+  const shape = mxShape(d);
+  const old = root.querySelector('.mixer');
+  if (!fresh && old && (old.dataset.shape === shape || mxHold)) { mxPatch(d); return; }
+  mxHold = null;
+  const scroll = old ? old.querySelector('.mx-list') && old.querySelector('.mx-list').scrollTop : 0;
+  const w = 392;
+  const left = Math.max(8, Math.min(anchor.x + anchor.width - w + 6, window.innerWidth - w - 8));
+  root.innerHTML = `<div class="backdrop"></div>
+  <div class="card dlp mixer${fresh ? '' : ' still'}" style="left:${left}px;top:${anchor.y + anchor.height + 8}px;width:${w}px">
+    <div class="dl-head"><span class="dl-logo">${icon('sound')}</span><div class="dl-ht"><b>Sound manager</b><small class="dl-sub"></small></div></div>
+    <div class="mx-master"><button class="mx-b big" data-act="muteAll"></button><span>All tabs</span>${mxSlider('master', d.master, 'Volume of all tabs')}<span class="mx-pct"></span></div>
+    ${d.tabs.length ? `<div class="mx-list">${d.tabs.map(mxRow).join('')}</div>`
+      : `<div class="dl-empty">${icon('sound')}<span>Tabs that play sound show up here</span></div>`}
+    <div class="mx-own"><div><b>Vanta’s own sounds</b><small>Tabs, downloads, VPN</small></div>
+      ${d.own.on ? '<div class="mx-seg"><button data-v="quiet">Quiet</button><button data-v="normal">Normal</button><button data-v="loud">Loud</button></div>' : ''}
+      <button class="toggle${d.own.on ? ' on' : ''}" data-act="own" role="switch" aria-checked="${d.own.on}" aria-label="Vanta’s own sounds"></button></div>
+    <div class="extp-foot"><button data-act="reset">${icon('undo')}<span>Everything back to normal</span></button></div>
+  </div>`;
+  const card = root.querySelector('.mixer');
+  card.dataset.shape = shape;
+  card.querySelectorAll('.mx-fav img').forEach((im) => { im.onerror = () => { im.outerHTML = icon('globe'); }; });
+  const list = card.querySelector('.mx-list'); if (list) list.scrollTop = scroll || 0;
+  root.querySelector('.backdrop').addEventListener('mousedown', close);
+  const tell = (r) => {
+    const v = Number(r.value) / 100;
+    r.style.setProperty('--p', `${r.value}%`);
+    const p = r.parentElement.querySelector('.mx-pct'); if (p) p.textContent = `${r.value}%`;
+    if (r.dataset.key === 'master') send('ov:mixer', 'master', null, v); else send('ov:mixer', 'volume', Number(r.dataset.key), v);
+  };
+  card.addEventListener('pointerdown', (e) => { if (e.target.matches('.mx-range')) mxHold = e.target; });
+  card.addEventListener('input', (e) => { if (e.target.matches('.mx-range')) tell(e.target); });
+  card.addEventListener('wheel', (e) => { // over a slider the wheel changes the volume
+    const r = e.target.closest('.mx-range'); if (!r || r.disabled) return;
+    e.preventDefault(); r.value = String(Number(r.value) + (e.deltaY < 0 ? 5 : -5)); tell(r);
+  }, { passive: false });
+  card.addEventListener('click', (e) => {
+    const seg = e.target.closest('.mx-seg button');
+    if (seg) { send('ov:mixer', 'ownVolume', null, seg.dataset.v); return; }
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const row = b.closest('.mx-row');
+    send('ov:mixer', b.dataset.act, row ? Number(row.dataset.id) : null);
+  });
+  mxPatch(d);
+}
+const mxLet = () => { mxHold = null; };
+window.addEventListener('pointerup', mxLet, true);
+window.addEventListener('pointercancel', mxLet, true);
 
 // ── extension popup card (the popup page itself is a view placed exactly on top) ──
 function renderExtPopup(card) {
@@ -549,6 +653,7 @@ window.vanta.on('ov:update', (data) => {
   else if (mode === 'profiles') renderProfiles(data, ctx.anchor);
   else if (mode === 'vpn') renderVpn(data, ctx.anchor, false);
   else if (mode === 'downloads') renderDownloads(data, ctx.anchor, false);
+  else if (mode === 'mixer') renderMixer(data, ctx.anchor, false);
   else if (mode === 'extpopup') placeExtCard(data.card);
 });
 window.vanta.on('ov:suggest', (s) => { if (mode === 'suggest') renderSuggest(s); });

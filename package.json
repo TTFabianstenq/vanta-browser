@@ -1,12 +1,12 @@
 {
   "name": "vanta",
-  "version": "0.9.10-beta",
+  "version": "0.11.2-beta",
   "description": "Vanta - a fast, private browser",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "engine": "node scripts/build-engine.js",
-    "dist": "node scripts/build-engine.js && electron-builder --win && node scripts/sign-update.js",
+    "dist": "node scripts/build-engine.js && node scripts/patch-nsis.js && electron-builder --win && node scripts/sign-update.js",
     "sign": "node scripts/sign-update.js"
   },
   "keywords": [],

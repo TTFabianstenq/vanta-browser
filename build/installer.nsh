@@ -40,7 +40,15 @@
 !macroend
 
 !macro customUnInstall
-  ; An update runs the old uninstaller first and then installs again, which writes these back.
+  ; An update (or installing over Vanta by hand) runs the old uninstaller with --updated first. Leave
+  ; Vanta registered as a browser then: removing it, even for a moment, makes Windows forget that Vanta is
+  ; your default browser. Only a real uninstall removes it.
+  ${ifNot} ${isUpdated}
+    !insertmacro vantaUnregister
+  ${endIf}
+!macroend
+
+!macro vantaUnregister
   DeleteRegKey SHCTX "Software\Classes\VantaHTML"
   DeleteRegKey SHCTX "Software\Clients\StartMenuInternet\Vanta"
   DeleteRegValue SHCTX "Software\RegisteredApplications" "Vanta"

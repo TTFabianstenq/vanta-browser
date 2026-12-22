@@ -39,7 +39,8 @@ function startSocksBridge(getUpstream, onError = () => {}) {
   const server = net.createServer((client) => {
     sockets.add(client);
     client.on('close', () => sockets.delete(client));
-    handle(client, getUpstream()).catch((e) => { onError(e); client.destroy(); });
+    // The browser closing a connection early (you closed the tab) isn't a problem with the VPN server.
+    handle(client, getUpstream()).catch((e) => { if (!client.destroyed || client.serverFailed) onError(e); client.destroy(); });
   });
   server.on('error', onError);
   return new Promise((resolve, reject) => {
@@ -103,10 +104,12 @@ async function handle(client, up) {
 
   // 3. Connect and log in to the VPN provider's server.
   const upstream = net.connect({ host: up.host.replace(/^\[|\]$/g, ''), port: up.port });
+  const serverGone = () => { if (!client.destroyed) client.serverFailed = true; client.destroy(); };
+  client.removeAllListeners('timeout'); client.setTimeout(30000, serverGone); // from here on, silence is the server's
   upstream.setTimeout(30000, () => upstream.destroy());
   client.on('close', () => upstream.destroy());
-  upstream.on('close', () => client.destroy());
-  await new Promise((resolve, reject) => { upstream.once('connect', resolve); upstream.once('error', reject); });
+  upstream.on('close', serverGone);
+  await new Promise((resolve, reject) => { upstream.once('connect', resolve); upstream.once('error', reject); upstream.once('close', () => reject(new Error('the VPN server didn’t answer'))); });
   const ur = reader(upstream);
   const login = !!(up.user || up.pass);
   upstream.write(Buffer.from(login ? [5, 2, 0, 2] : [5, 1, 0]));

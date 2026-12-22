@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT */
 'use strict';
-const pw = window.vanta && window.vanta.passwords;
+const ask = window.vanta && window.vanta.passwords;
+const pw = ask && ((name, arg) => ask(name, arg).catch((e) => { toast(String(e.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); throw e; }));
 const $ = (s) => document.querySelector(s);
 const content = $('#content');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -162,7 +163,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target;
   if (t.closest('#b-add')) return openEditor(null);
   if (t.closest('#b-import') || t.closest('#b-import2')) return doImport();
-  if (t.closest('#b-export')) { if (await pw('export')) toast('Passwords exported'); return; }
+  if (t.closest('#b-export')) { const r = await pw('export'); if (r === true) toast('Passwords exported'); else if (r && r.error) toast(r.error); return; }
   if (t.closest('#b-breach')) {
     breachBusy = true; render();
     const r = await pw('checkBreaches');

@@ -7,6 +7,7 @@
 const {
   app, BrowserWindow, WebContentsView, session, ipcMain, Menu, clipboard,
   shell, dialog, net, protocol, webContents, safeStorage, nativeImage,
+  screen,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -38,11 +39,11 @@ protocol.registerSchemesAsPrivileged([
 
 // Strip the "Electron/x" and app tokens so sites see a normal Chrome UA (Google sign-in etc).
 const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?vanta\/\S+/i, '');
-app.userAgentFallback = cleanUA(app.userAgentFallback);
-// Google's sign-in refuses browsers built on Electron ("This browser or app may not be secure").
-// On its sign-in pages only, Vanta presents itself as Firefox, which Google supports. Everywhere else
-// Vanta stays a normal Chromium browser.
-const FIREFOX_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+const TRUE_UA = app.userAgentFallback; // with Vanta's and Electron's own names in it
+app.userAgentFallback = cleanUA(TRUE_UA);
+// Google's sign-in refuses a browser that says it is another one ("This browser or app may not be secure").
+// Until 0.11.0 Vanta said it was Firefox there. On its sign-in pages only, Vanta now says what it really is.
+// Everywhere else it looks like a normal Chromium browser.
 const GOOGLE_SIGNIN_HOST = /^accounts\.(google\.[a-z]{2,3}(\.[a-z]{2})?|youtube\.com)$/i;
 const isGoogleSignin = (url) => { try { return GOOGLE_SIGNIN_HOST.test(new URL(url).hostname); } catch { return false; } };
 const CHROMIUM_UA = () => cleanUA(app.userAgentFallback);
@@ -55,13 +56,13 @@ function googleSigninIdentity(wc) {
     if (!d.isMainFrame || d.isSameDocument) return;
     const google = isGoogleSignin(d.url);
     const ua = wc.getUserAgent();
-    if (google && ua !== FIREFOX_UA) wc.setUserAgent(FIREFOX_UA);
-    else if (!google && ua === FIREFOX_UA) wc.setUserAgent(CHROMIUM_UA());
+    if (google && ua !== TRUE_UA) wc.setUserAgent(TRUE_UA);
+    else if (!google && ua === TRUE_UA) wc.setUserAgent(CHROMIUM_UA());
   });
   wc.on('did-navigate', (_e, url) => {
     if (!isGoogleSignin(url)) { reloaded = ''; return; }
     wc.executeJavaScript('navigator.userAgent', false).then((ua) => {
-      if (ua !== FIREFOX_UA && reloaded !== url && !wc.isDestroyed()) { reloaded = url; wc.reload(); }
+      if (ua !== TRUE_UA && reloaded !== url && !wc.isDestroyed()) { reloaded = url; wc.reload(); }
     }).catch(() => {});
   });
 }
@@ -86,16 +87,38 @@ const PROFILE_BASE = app.getPath('userData');
 const PROFILES_FILE = path.join(PROFILE_BASE, 'profiles.json');
 const PROFILE_ID_RE = /^[a-z0-9]{6,16}$/;
 const PROFILE_COLORS = ['#8b6cff', '#2ed3f0', '#10b981', '#f97316', '#ec4899', '#eab308', '#3b82f6', '#ef4444'];
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* ignore */ } };
+// Reads a file that may be held for a moment by another program (an antivirus scan, a backup). null: there is
+// no such file. Any other problem is thrown, so "can't be read" is never mistaken for "nothing there yet".
+function readFilePatiently(file, ms) {
+  for (const until = Date.now() + ms; ;) {
+    try { return fs.readFileSync(file, 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      if (Date.now() >= until) throw e;
+      sleepSync(100);
+    }
+  }
+}
+// To a temp file first, then renamed, so a crash halfway can't leave a half-written file.
+function writeFileAtomic(file, text) {
+  fs.writeFileSync(`${file}.tmp`, text);
+  fs.renameSync(`${file}.tmp`, file);
+}
 function readProfiles() {
   let p = null;
-  try { p = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8').replace(/^﻿/, '')); } catch { /* first run */ }
+  try { const text = readFilePatiently(PROFILES_FILE, 1000); if (text != null) p = JSON.parse(text.replace(/^\uFEFF/, '')); } catch {
+    // The list is damaged: rebuild it from the profile folders, so no profile disappears.
+    let ids = [];
+    try { ids = fs.readdirSync(path.join(PROFILE_BASE, 'Profiles')).filter((n) => PROFILE_ID_RE.test(n)); } catch { /* only the first profile */ }
+    p = { list: ids.map((id, i) => ({ id, name: `Profile ${i + 2}`, color: PROFILE_COLORS[(i + 1) % PROFILE_COLORS.length] })) };
+  }
   const list = (p && Array.isArray(p.list) ? p.list : []).filter((x) => x && (x.id === 'default' || PROFILE_ID_RE.test(x.id)));
   if (!list.some((x) => x.id === 'default')) list.unshift({ id: 'default', name: 'Personal', color: PROFILE_COLORS[0] });
   for (const x of list) { x.name = String(x.name || 'Profile').slice(0, 30); if (!/^#[0-9a-f]{6}$/i.test(x.color || '')) x.color = PROFILE_COLORS[0]; }
   return { list, last: p && list.some((x) => x.id === p.last) ? p.last : 'default' };
 }
 function writeProfiles(p) {
-  try { fs.writeFileSync(PROFILES_FILE, JSON.stringify(p, null, 2)); } catch (e) { console.error('profiles:', e.message); }
+  try { writeFileAtomic(PROFILES_FILE, JSON.stringify(p, null, 2)); } catch (e) { console.error('profiles:', e.message); }
 }
 const profileDir = (id) => (id === 'default' ? PROFILE_BASE : path.join(PROFILE_BASE, 'Profiles', id));
 const PROFILE_ID = (() => {
@@ -123,7 +146,6 @@ function profileRunning(id) {
 // button writes this note and restarts Vanta; the new process deletes the data right here, before
 // anything opens the data folders.
 const WIPE_FILE = path.join(PROFILE_BASE, 'delete-data-pending.json');
-const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* ignore */ } };
 function pidAlive(pid) {
   if (!pid || pid === process.pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
@@ -211,6 +233,7 @@ const DEFAULT_SETTINGS = {
   gpc: true,
   fingerprint: true,
   bookmarksBar: true,
+  hideAddress: false,
   verticalTabs: false,
   tabSleepMinutes: 20,
   restoreSession: true,
@@ -239,6 +262,7 @@ const DEFAULT_SETTINGS = {
   tbSplit: true,
   tbPalette: true,
   tbVpn: true,
+  tbSound: true,
   ntpWallpaper: 'aurora',
   ntpDim: 0,
   ntpName: '',
@@ -254,7 +278,12 @@ const DEFAULT_SETTINGS = {
   ntpTopSites: true,
   ntpStats: true,
   ntpTips: true,
-  ntpAurora: true,
+  ntpAurora: true,         // move the wallpaper
+  pageFrame: 'floating',   // floating | edge: round corners and a small margin around the page
+  siteTint: true,          // the toolbar takes on the site's own color
+  motion: true,            // animations in Vanta's interface
+  sounds: false,           // small sounds when tabs open, downloads finish and so on
+  soundVolume: 'normal',
   blockAutoplay: true,
   spellcheck: true,
   clearOnExit: false,
@@ -302,11 +331,13 @@ const LOOK_CHOICES = {
   corners: ['sharp', 'normal', 'round'],
   tabStyle: ['soft', 'pill', 'line'],
   uiScale: [90, 100, 110, 125],
-  ntpWallpaper: ['aurora', 'mesh', 'dusk', 'ocean', 'solid', 'image'],
+  ntpWallpaper: ['aurora', 'nebula', 'silk', 'dusk', 'ocean', 'mesh', 'solid', 'image'],
+  pageFrame: ['floating', 'edge'],
+  soundVolume: ['quiet', 'normal', 'loud'],
   ntpDim: [0, 20, 40, 60],
   devtoolsTheme: ['dark', 'light', 'system'],
 };
-const LOOK_KEYS = new Set(['themeBase', 'accent', 'accentA', 'accentB', 'density', 'corners', 'tabStyle', 'tbReload', 'tbForward', 'tbShields', 'tbStar', 'tbExtensions', 'tbSplit', 'tbPalette', 'tbVpn', 'customCss']);
+const LOOK_KEYS = new Set(['themeBase', 'accent', 'accentA', 'accentB', 'density', 'corners', 'tabStyle', 'tbReload', 'tbForward', 'tbShields', 'tbStar', 'tbExtensions', 'tbSplit', 'tbPalette', 'tbVpn', 'tbSound', 'customCss', 'motion', 'pageFrame']);
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 const SLEEP_CHOICES = [0, 5, 20, 60, 120];
 // Fonts for Vanta's own interface (tabs, toolbar, menus, new tab, settings). All ship with Windows.
@@ -399,9 +430,12 @@ let data = {
 };
 const historyMap = new Map();
 
+let dataLoaded = false; // until then nothing is saved: it would replace your real data with an empty one
 function loadData() {
-  let text = null;
-  try { text = fs.readFileSync(DATA_FILE(), 'utf8'); } catch { /* first run */ }
+  let text;
+  try { text = readFilePatiently(DATA_FILE(), 2000); } catch (e) {
+    throw new Error(`Windows won’t let Vanta read its data file right now (${e.code || e.message}). Nothing was changed. Wait a moment, then start Vanta again.`);
+  }
   if (text != null) {
     try {
       const raw = JSON.parse(text.replace(/^﻿/, '')); // tolerate a UTF-8 byte-order mark
@@ -414,6 +448,8 @@ function loadData() {
     }
   }
   for (const k of ['history', 'bookmarks', 'shieldsDown', 'hiddenTopSites', 'session', 'shortcuts', 'customFonts']) if (!Array.isArray(data[k])) data[k] = [];
+  for (const k of ['jsBlocked', 'lookalikeOk', 'pwReuseOk']) if (!Array.isArray(data[k])) data[k] = [];
+  data.history = data.history.filter((h) => h && typeof h.url === 'string');
   if (!Array.isArray(data.apps)) data.apps = [];
   data.apps = data.apps.filter((a) => a && typeof a.id === 'string' && typeof a.url === 'string' && /^https?:/.test(a.url));
   if (!Array.isArray(data.workspaces) || !data.workspaces.length) data.workspaces = [{ id: 'w1', name: 'Personal', icon: '🏠', color: '#8b6cff' }];
@@ -426,13 +462,15 @@ function loadData() {
   try { fs.rmSync(PENDING_DIR(), { recursive: true, force: true }); } catch { /* none */ } // downloads never answered last time
   for (const h of data.history) historyMap.set(h.url, h);
   ensureBmIds(data.bookmarks);
+  dataLoaded = true;
 }
 
 // ───────────────────────────── bookmarks (tree: {id,url,title,favicon} | {id,folder,title,children}) ─────────────────────────────
 let bmSeq = 0;
 const newBmId = () => `b${Date.now().toString(36)}${(bmSeq++).toString(36)}`;
 function ensureBmIds(nodes) {
-  for (const n of nodes) { if (!n.id) n.id = newBmId(); if (n.folder) { n.children = n.children || []; ensureBmIds(n.children); } }
+  for (let i = nodes.length - 1; i >= 0; i--) if (!nodes[i] || typeof nodes[i] !== 'object') nodes.splice(i, 1);
+  for (const n of nodes) { if (!n.id) n.id = newBmId(); if (n.folder) { n.children = Array.isArray(n.children) ? n.children : []; ensureBmIds(n.children); } }
 }
 function* walkBm(nodes = data.bookmarks) {
   for (const node of nodes) { yield { node, list: nodes }; if (node.folder) yield* walkBm(node.children); }
@@ -572,6 +610,23 @@ function railContextMenu() {
     { label: 'Hide apps sidebar', accelerator: 'CmdOrCtrl+Shift+E', click: () => runCommand('appRail') },
   ]).popup({ window: win });
 }
+// Right-click in the address bar.
+async function urlContextMenu({ selection, empty } = {}) {
+  const hidden = !!settings().hideAddress;
+  let text = '';
+  try { text = String((await clipboard.readText()) || '').trim(); } catch { /* no text on the clipboard */ }
+  if (!win || win.isDestroyed()) return;
+  Menu.buildFromTemplate([
+    { role: 'cut', enabled: !!selection },
+    { role: 'copy', enabled: !!selection },
+    { role: 'paste', enabled: !!text },
+    { label: /^\S+\.\S+$|^https?:/i.test(text) && !/\s/.test(text) ? 'Paste and go' : 'Paste and search', enabled: !!text && text.length < 4000,
+      click: () => { ui.send('ui:blurOmnibox'); navigateActive(resolveInput(text)); } },
+    { role: 'selectAll', enabled: !empty },
+    { type: 'separator' },
+    { label: 'Hide address', type: 'checkbox', checked: hidden, click: () => setSetting('hideAddress', !hidden) },
+  ]).popup({ window: win });
+}
 function barContextMenu() {
   Menu.buildFromTemplate([
     { label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D', click: () => runCommand('bookmark') },
@@ -656,31 +711,37 @@ function promptUser(title, value = '', placeholder = '') {
   });
 }
 let saveTimer = null;
+let saveBy = 0; // changes that keep coming (a busy page) may not put saving off longer than this
 function saveSoon() {
+  const now = Date.now();
+  if (!saveBy) saveBy = now + 15000;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 2000);
+  saveTimer = setTimeout(saveNow, Math.max(0, Math.min(2000, saveBy - now)));
 }
 // Open tabs and the window's place, kept current while you browse (not only on a normal close), so a
 // crash, power cut or Windows restart still brings your tabs back.
 let sessionFrozen = false;
+// The address to come back to: an error page or reader view only exists while Vanta runs, so keep the page behind it.
+function sessionUrl(url) {
+  if (!/^vanta:\/\/(error|reader)/.test(url || '')) return url || '';
+  const real = displayUrl(url);
+  return /^(https?|file):/i.test(real) ? real : '';
+}
 function snapshotSession() {
   if (sessionFrozen || !win || win.isDestroyed()) return false;
   const before = JSON.stringify(data.session || null);
   try { data.window = { ...win.getNormalBounds(), maximized: win.isMaximized() }; } catch { /* window going away */ }
-  data.session = tabs.filter((t) => !t.private && !t.app && t.url && !t.url.startsWith('vanta://error')).map((t) => ({ url: t.url, title: String(t.title || '').slice(0, 300), pinned: t.pinned, ws: t.ws, ...(t.partition ? { partition: t.partition } : {}) }));
+  data.session = tabs.filter((t) => !t.private && !t.app && sessionUrl(t.url)).map((t) => ({ url: sessionUrl(t.url), title: t.url.startsWith('vanta://error') ? '' : String(t.title || '').slice(0, 300), pinned: t.pinned, ws: t.ws, ...(t.id === activeId ? { active: true } : {}), ...(t.partition ? { partition: t.partition } : {}) }));
   return JSON.stringify(data.session) !== before;
 }
 setInterval(() => { if (snapshotSession()) saveSoon(); }, 30000).unref();
 function saveNow() {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer); saveBy = 0;
+  if (!dataLoaded) return;
   snapshotSession();
   data.history = [...historyMap.values()].sort((a, b) => b.lastVisit - a.lastVisit).slice(0, 5000);
-  // Write to a temp file then rename, so a crash mid-save can't leave a half-written profile.
-  try {
-    const tmp = `${DATA_FILE()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data));
-    fs.renameSync(tmp, DATA_FILE());
-  } catch (e) { console.error('save failed', e); }
+  if (historyMap.size > 5500) { const keep = new Set(data.history); for (const [u, h] of historyMap) if (!keep.has(h)) historyMap.delete(u); }
+  try { writeFileAtomic(DATA_FILE(), JSON.stringify(data)); } catch (e) { console.error('save failed', e); }
 }
 const settings = () => data.settings;
 
@@ -857,9 +918,9 @@ function onBeforeRequest(details, cb) {
 function onBeforeSendHeaders(details, cb) {
   const h = details.requestHeaders;
   if (isGoogleSignin(details.url) || (details.resourceType !== 'mainFrame' && isGoogleSignin(topUrlFor(details)))) {
-    for (const k of Object.keys(h)) if (/^(user-agent|sec-ch-ua.*)$/i.test(k)) delete h[k];
-    h['User-Agent'] = FIREFOX_UA;
-  } else if (h['User-Agent'] === FIREFOX_UA) {
+    for (const k of Object.keys(h)) if (/^user-agent$/i.test(k)) delete h[k];
+    h['User-Agent'] = TRUE_UA;
+  } else if (h['User-Agent'] === TRUE_UA) {
     h['User-Agent'] = CHROMIUM_UA(); // a tab that just left Google sign-in
   }
   if (settings().gpc) { h['Sec-GPC'] = '1'; h['DNT'] = '1'; }
@@ -918,7 +979,7 @@ function cosmeticTarget(event, firstRun) {
     senderFrame: frame,
     sender: {
       executeJavaScript: (code) => (skipScripts ? Promise.resolve() : run(scopeScript(code))),
-      insertCSS: main ? (css, opts) => event.sender.insertCSS(css, opts)
+      insertCSS: main ? (css, opts) => event.sender.insertCSS(css, opts).catch(() => {}) // the tab may be closing
         // A constructed style sheet: no <style> element for the page to see or for its CSP to block.
         : (css) => runInFrame(`(() => { try { const s = new CSSStyleSheet(); s.replaceSync(${JSON.stringify(String(css))}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; } catch (e) {} })()`),
     },
@@ -1054,12 +1115,22 @@ function guardNavigation(wc) {
   wc.on('will-frame-navigate', check);
   wc.on('will-redirect', check);
 }
+// Where a link in a page may lead. A website must not get Vanta to open a file on this PC (or on another one:
+// just opening \\server\share sends that server your Windows sign-in), nor Vanta's own pages.
+function linkAllowed(url, from) {
+  if (/^(https?|data|blob|about):/i.test(url)) return true;
+  const scheme = (/^(file|vanta|chrome-extension):/i.exec(url) || [''])[0].toLowerCase();
+  return !!scheme && String(from || '').toLowerCase().startsWith(scheme);
+}
+let externalAsking = false; // one question at a time, however many links a page fires
 async function askOpenExternal(url) {
+  if (externalAsking) return;
+  externalAsking = true;
   const scheme = url.split(':')[0].toLowerCase();
   const r = await dialog.showMessageBox(win, {
     type: 'question', buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
     message: `Open this ${scheme}: link in another app?`, detail: url.slice(0, 300),
-  });
+  }).finally(() => { externalAsking = false; });
   if (r.response === 0) shell.openExternal(url).catch(() => {});
 }
 
@@ -1101,17 +1172,17 @@ function freeName(dir, base, ext, taken = '') {
   for (let i = 1; fs.existsSync(target) || target === taken; i++) target = path.join(dir, `${base} (${i})${ext}`);
   return target;
 }
-function moveFile(from, to) {
+async function moveFile(from, to) {
   try { fs.renameSync(from, to); } catch (e) {
     if (e.code !== 'EXDEV') throw e;
-    fs.copyFileSync(from, to); fs.unlinkSync(from); // another drive
+    await fs.promises.copyFile(from, to); await fs.promises.unlink(from); // another drive
   }
 }
 // Shows a download in the list. With a stage folder, the file is moved to its real place when it's done.
 function trackDownload(item, target, stage) {
   const d = { id: ++dlSeq, name: path.basename(target), path: target, received: item.getReceivedBytes(), total: item.getTotalBytes(), state: 'progressing' };
   downloads.unshift(d);
-  const finish = (state) => {
+  const finish = async (state) => {
     dlItems.delete(d.id);
     d.received = item.getReceivedBytes();
     if (stage) {
@@ -1119,7 +1190,7 @@ function trackDownload(item, target, stage) {
         try {
           const dir = path.dirname(target); const ext = path.extname(target);
           const dest = fs.existsSync(target) ? freeName(dir, path.basename(target, ext), ext) : target;
-          moveFile(item.getSavePath(), dest);
+          await moveFile(item.getSavePath(), dest);
           d.path = dest; d.name = path.basename(dest);
         } catch (e) { state = 'interrupted'; debug('download move', e.message); }
       }
@@ -1218,7 +1289,11 @@ function askPump() {
   }
   if (overlayMode) return; // another panel is open: ask once it closes
   const q = askQueue.find(visible);
-  if (!q) return;
+  if (!q) { // "Save password?" comes back if something else took its place before you answered
+    if (pwSaveState && Date.now() - pwSaveState.at > 3 * 60000) pwSaveState = null;
+    if (pwSaveState && visible(pwSaveState)) showPwSave();
+    return;
+  }
   askShown = q;
   q.shownAt = Date.now();
   const [icon, text] = q.kind === 'download' ? ['download', ''] : PERM_ASK[q.what] || ['shield', PERM_LABELS[q.what] || q.what];
@@ -1287,8 +1362,8 @@ function hardenSession(ses, sesKey = 'main') {
       if (ui && !ui.isDestroyed()) ui.send('ui:toast', `Blocked ${name}: it comes from a site known for ${bad === 'phishing' ? 'scams' : 'malware'}.`);
       return;
     }
-    const byUser = (userDownloads.get(item.getURL()) || 0) > Date.now(); // "Save image…" and the like
-    userDownloads.delete(item.getURL());
+    const byUser = item.getURLChain().concat(item.getURL()).some((u) => (userDownloads.get(u) || 0) > Date.now()); // "Save image…" and the like
+    for (const u of item.getURLChain().concat(item.getURL())) userDownloads.delete(u);
     const site = /^https?:/.test(origin) && !/^vanta:/i.test(page) && !byUser;
     const key = `${sesKey}|${origin}|downloads`;
     if (site && permDecisions.get(key) === false) {
@@ -1332,6 +1407,7 @@ function hardenSession(ses, sesKey = 'main') {
 // ───────────────────────────── dangerous sites ─────────────────────────────
 // Public lists of known malware and scam (phishing) sites, refreshed twice a day and checked on this PC.
 const safety = require('./safety');
+const mixerPage = require('./mixer');
 let threats = null;
 const dangerExceptions = new Set(); // sites you chose to open anyway, until Vanta restarts
 function threatFor(url) {
@@ -1612,7 +1688,7 @@ function readerSourceOf(url) {
   try { const r = readerStore.get(new URL(url).searchParams.get('id')); return r ? r.url : url; } catch { return url; }
 }
 async function checkReaderable(tab) {
-  const wc = tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null;
+  const wc = tab.view && tab.view.webContents && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null;
   if (!wc || !READER_SRC) return;
   const url = wc.getURL();
   let ok = false;
@@ -1702,7 +1778,8 @@ async function vpnApply() {
   if (!vpnNeedsBridge(s) && vpnBridge) { vpnBridge.close(); vpnBridge = null; }
   proxyConfig = cfg;
   vpnStatus.state = s ? (vpnStatus.error ? 'error' : 'on') : 'off';
-  await Promise.all([...hardened].map((ses) => ses.setProxy(cfg).then(() => Promise.all([ses.closeAllConnections(), ses.clearAuthCache()])).catch(() => {})));
+  // The default session draws Vanta's own window, which loads site icons: those go through the VPN too.
+  await Promise.all([...hardened, session.defaultSession].map((ses) => ses.setProxy(cfg).then(() => Promise.all([ses.closeAllConnections(), ses.clearAuthCache()])).catch(() => {})));
   for (const wc of webContents.getAllWebContents()) applyWebRtcPolicy(wc);
   vpnChanged();
 }
@@ -2056,20 +2133,55 @@ const displayUrl = (url = '') => {
   return url;
 };
 
+// Where the window was last time, unless that's no longer on any screen (a monitor was unplugged).
+function savedWindowPlace(b) {
+  const size = { width: b.width || 1360, height: b.height || 860 };
+  if (![b.x, b.y].every(Number.isFinite)) return size;
+  const a = screen.getDisplayMatching({ x: b.x, y: b.y, ...size }).workArea;
+  const w = Math.min(b.x + size.width, a.x + a.width) - Math.max(b.x, a.x);
+  const topSeen = b.y >= a.y - 20 && b.y < a.y + a.height - 40; // the title bar, to drag it by
+  return w > 150 && topSeen ? { ...size, x: b.x, y: b.y } : size;
+}
+let closeConfirmed = false;
+let closeAsking = false;
+const mustConfirmClose = () => settings().confirmClose && !closeConfirmed && !installingUpdate && !!win && !win.isDestroyed() && tabs.filter((t) => !t.app).length > 1;
+function confirmClose(then) {
+  if (closeAsking) return;
+  closeAsking = true;
+  dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Close Vanta', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+    message: `Close ${tabs.filter((t) => !t.app).length} tabs?`, checkboxLabel: 'Don’t ask again',
+  }).then((r) => {
+    if (r.response !== 0) return;
+    if (r.checkboxChecked) setSetting('confirmClose', false);
+    closeConfirmed = true;
+    then();
+  }).finally(() => { closeAsking = false; });
+}
+// Vanta's own interface stopped (out of memory, a graphics fault): load it again instead of leaving a dead window.
+let uiReloads = [];
+function reviveInterface(wc, reason) {
+  uiReloads = uiReloads.filter((t) => Date.now() - t < 60000);
+  if (reason === 'clean-exit' || uiReloads.length >= 5) return;
+  uiReloads.push(Date.now());
+  setTimeout(() => { if (win && !win.isDestroyed() && !wc.isDestroyed()) wc.reload(); }, 300);
+}
+
 function createWindow() {
   const b = data.window || {};
   win = new BrowserWindow({
-    width: b.width || 1360, height: b.height || 860, x: b.x, y: b.y,
+    ...savedWindowPlace(b),
     minWidth: 520, minHeight: 360,
     backgroundColor: '#0c0c11',
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: (THEMES[settings().themeBase] || THEMES.midnight).bg, symbolColor: '#c9ccd6', height: titleBarHeight() },
     title: readProfiles().list.length > 1 ? `Vanta — ${currentProfile().name}` : 'Vanta',
     show: false,
-    webPreferences: { preload: UI_PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // Vanta's own sounds may play without a click first (websites still can't).
+    webPreferences: { preload: UI_PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   ui = win.webContents;
-  ui.on('render-process-gone', (_e, d) => { if (!windowShown) windowCantDraw(`the window’s page stopped (${d.reason})`); });
+  ui.on('render-process-gone', (_e, d) => { if (!windowShown) windowCantDraw(`the window’s page stopped (${d.reason})`); else reviveInterface(ui, d.reason); });
   ui.loadFile(path.join(__dirname, 'ui', 'index.html'));
   ui.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   // Shown when it has drawn; if that never happens (graphics problems), shown anyway after 6 seconds so
@@ -2088,22 +2200,8 @@ function createWindow() {
   win.on('resize', () => layout());
   win.on('enter-full-screen', () => layout());
   win.on('leave-full-screen', () => layout());
-  let closeConfirmed = false;
   win.on('close', (e) => {
-    const open = tabs.filter((t) => !t.app).length;
-    if (settings().confirmClose && open > 1 && !closeConfirmed && !installingUpdate) {
-      e.preventDefault();
-      dialog.showMessageBox(win, {
-        type: 'question', buttons: ['Close Vanta', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
-        message: `Close ${open} tabs?`, checkboxLabel: 'Don’t ask again',
-      }).then((r) => {
-        if (r.response !== 0) return;
-        if (r.checkboxChecked) setSetting('confirmClose', false);
-        closeConfirmed = true;
-        win.close();
-      });
-      return;
-    }
+    if (mustConfirmClose()) { e.preventDefault(); confirmClose(() => win && !win.isDestroyed() && win.close()); return; }
     snapshotSession();
     sessionFrozen = true; // tabs are torn down from here on; keep this list, not an empty one
     saveNow();
@@ -2117,6 +2215,7 @@ function createWindow() {
   overlay.setBackgroundColor('#00000000');
   overlayReady = new Promise((r) => overlay.webContents.once('did-finish-load', () => { sendTheme(); r(); }));
   overlay.webContents.loadFile(path.join(__dirname, 'ui', 'overlay.html'));
+  overlay.webContents.on('render-process-gone', (_e, d) => { if (overlayMode) closeOverlay(false); overlay.webContents.once('did-finish-load', () => sendTheme()); reviveInterface(overlay.webContents, d.reason); });
   overlay.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   // Keep the window title as Vanta (— profile name), not the UI page's <title>.
   win.on('page-title-updated', (e) => e.preventDefault());
@@ -2161,7 +2260,7 @@ function wakeTab(tab) {
   // base they showed black text on near-black. Vanta's own pages keep the dark base.
   wc.on('did-navigate', (_e, url) => { try { view.setBackgroundColor(/^vanta:/.test(url) ? '#0c0c11' : '#ffffff'); } catch { /* closed */ } });
   if (extensions && !tab.partition) { try { extensions.addTab(wc, win); } catch { /* ignore */ } }
-  if (tab.muted) wc.setAudioMuted(true);
+  if (tab.muted || mixer.muteAll) wc.setAudioMuted(true);
   const entries = tab.navEntries;
   tab.navEntries = null;
   if (entries && entries.entries.length && wc.navigationHistory.restore) {
@@ -2173,7 +2272,7 @@ function wakeTab(tab) {
 
 
 function sleepTab(tab) {
-  if (!tab.view || tab.private || tab.id === activeId || (split && split.includes(tab.id)) || tab.audible) return;
+  if (!tab.view || tab.private || tab.devtools || tab.id === activeId || (split && split.includes(tab.id)) || tab.audible) return;
   if (tab.app && (appById(tab.app) || {}).keepAlive) return; // apps keep running for notifications
   try {
     const nh = tab.view.webContents.navigationHistory;
@@ -2186,6 +2285,19 @@ function sleepTab(tab) {
   pushStateSoon();
 }
 
+// Nearly black, white or gray wouldn't show as light behind the toolbar: then Vanta's own color stays.
+function tintFor(color) {
+  const m = /^#([0-9a-f]{6})/i.exec(color || '');
+  if (!m) return '';
+  const n = parseInt(m[1], 16); const c = [n >> 16 & 255, n >> 8 & 255, n & 255];
+  const max = Math.max(...c); const min = Math.min(...c);
+  return max < 60 || max - min < 40 ? '' : `#${m[1].toLowerCase()}`;
+}
+function zoomPage(tab, wc, by) {
+  tab.zoom = Math.max(0.25, Math.min(5, +(wc.getZoomFactor() + by).toFixed(2)));
+  wc.setZoomFactor(tab.zoom);
+  pushStateSoon();
+}
 function wireTab(tab) {
   const wc = tab.view.webContents;
   tabByWc.set(wc.id, tab);
@@ -2215,8 +2327,13 @@ function wireTab(tab) {
     pushStateSoon();
   });
   wc.on('did-start-loading', () => { tab.loading = true; pushStateSoon(); });
+  // The color a site picks for the browser around it (its theme-color). Not kept anywhere.
+  wc.on('did-change-theme-color', (_e, color) => { tab.tint = tintFor(color); pushStateSoon(); });
   wc.on('did-stop-loading', () => {
-    tab.loading = false; sync(); pushStateSoon();
+    // The address typed led nowhere (it was a download, or was stopped): show the page that's really there.
+    const cur = wc.getURL();
+    if (cur && cur !== tab.url && !wc.isLoading()) tab.url = cur;
+    tab.loading = false; tab.zoom = wc.getZoomFactor(); sync(); pushStateSoon();
     debug(`[tab ${tab.id}] loaded ${tab.url} blocked=${tab.blocked} title=${JSON.stringify(tab.title)}`);
   });
   wc.on('did-start-navigation', (e) => {
@@ -2262,8 +2379,15 @@ function wireTab(tab) {
     if (d.reason === 'clean-exit') return;
     wc.loadURL(`vanta://error/?code=crash&desc=${encodeURIComponent(d.reason)}&url=${encodeURIComponent(tab.url)}`);
   });
-  wc.on('audio-state-changed', (e) => { tab.audible = e.audible; pushStateSoon(); });
-  wc.on('zoom-changed', () => setTimeout(() => { tab.zoom = wc.getZoomFactor(); pushStateSoon(); }, 50));
+  wc.on('audio-state-changed', (e) => { tab.audible = e.audible; tab.soundAt = Date.now(); pushStateSoon(); refreshMixer(); });
+  // A tab you turned down stays turned down on every page and in every player it opens.
+  const quiet = () => { if (volumeOf(tab) !== 1) mixerPage.setVolume(wc, volumeOf(tab)).catch(() => {}); };
+  wc.on('dom-ready', quiet);
+  wc.on('did-frame-finish-load', quiet);
+  wc.on('media-started-playing', () => { quiet(); refreshMixer(); });
+  wc.on('media-paused', () => refreshMixer());
+  wc.on('did-navigate', () => pwNavigated(tab));
+  wc.on('zoom-changed', (_e, dir) => zoomPage(tab, wc, dir === 'in' ? 0.1 : -0.1)); // Ctrl + mouse wheel
   wc.on('focus', () => {
     if (split && split.includes(tab.id) && activeId !== tab.id) { activeId = tab.id; layout(); pushStateSoon(); }
     // Clicking into the page dismisses panels — but not the focus bounce that follows a native
@@ -2277,7 +2401,7 @@ function wireTab(tab) {
   });
   wc.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   wc.setWindowOpenHandler(({ url, disposition, features }) => {
-    if (isVantaUrl(url) && !isVantaUrl(tab.url)) return { action: 'deny' };
+    if (/^(vanta|file):/i.test(url) && !linkAllowed(url, wc.getURL())) return { action: 'deny' };
     if (/^(mailto|tel|sms):/i.test(url)) { askOpenExternal(url); return { action: 'deny' }; }
     if (!/^(https?|about|data|blob|file|vanta|chrome-extension):/i.test(url)) return { action: 'deny' };
     if (disposition === 'new-window' && features) {
@@ -2293,7 +2417,12 @@ function wireTab(tab) {
     createTab(url, { afterActive: true, background: disposition === 'background-tab', private: tab.private, partition: tab.partition });
     return { action: 'deny' };
   });
-  wc.on('did-create-window', (child) => popupWindowRules(child, { private: tab.private, partition: tab.partition }));
+  wc.on('did-create-window', (child) => {
+    popupWindowRules(child, { private: tab.private, partition: tab.partition });
+    const id = child.webContents.id; // "Save password?" for a sign-in window is asked on the tab that opened it
+    pwPopups.set(id, tab.id);
+    child.once('closed', () => pwPopups.delete(id));
+  });
   wc.on('context-menu', (_e, p) => pageContextMenu(tab, wc, p));
 }
 // A popup window a site opened (e.g. "Sign in with Google"). It stays linked to the page that opened it,
@@ -2410,6 +2539,14 @@ function privateLockWatch() {
   win.on('minimize', () => lockPrivateTabs());
   try { require('electron').powerMonitor.on('lock-screen', () => lockPrivateTabs()); } catch { /* not available */ }
 }
+// Round corners for a page, unless it fills the screen or you chose edge to edge.
+function roundView(view, framed) {
+  const s = settings();
+  const r = framed && s.pageFrame !== 'edge' && !focusMode ? Math.round({ sharp: 3, round: 18 }[s.corners] || 12) : 0;
+  if (view.vantaRadius === r) return;
+  view.vantaRadius = r;
+  try { view.setBorderRadius(r); } catch { /* not possible here: square corners */ }
+}
 function layout() {
   if (!win) return;
   if (privateLocked && !tabs.some((t) => t.private)) privateLocked = false; // last private tab closed
@@ -2457,11 +2594,13 @@ function layout() {
     if (!tab.view) wakeTab(tab);
     if (!attached.has(tab.id)) { win.contentView.addChildView(tab.view); attached.add(tab.id); added = true; }
     tab.view.setBounds({ x: Math.round(p.rect.x), y: Math.round(p.rect.y), width: Math.max(0, Math.round(p.rect.width)), height: Math.max(0, Math.round(p.rect.height)) });
+    roundView(tab.view, !ft);
   }
   for (const d of dtRects) {
     const dt = getTab(d.id).devtools;
     if (!dt.attached) { win.contentView.addChildView(dt.view); dt.attached = true; added = true; }
     dt.view.setBounds({ x: Math.round(d.rect.x), y: Math.round(d.rect.y), width: Math.round(d.rect.width), height: Math.max(0, Math.round(d.rect.height)) });
+    roundView(dt.view, true);
   }
   if (overlayMode && added) win.contentView.addChildView(overlay);
   if (extPopup && extPopup.shown && added) win.contentView.addChildView(extPopup.view); // popups sit above the overlay's card
@@ -2479,22 +2618,23 @@ function activate(id) {
     if (split[0] === split[1]) split = null;
   }
   if (!tab.app && tab.ws !== data.activeWorkspace && wsById(tab.ws)) { data.activeWorkspace = tab.ws; saveSoon(); }
+  const switched = activeId !== id;
   activeId = id;
   tab.lastActive = Date.now();
   if (!tab.view) wakeTab(tab);
   if (extensions && !tab.partition) { try { extensions.selectTab(tab.view.webContents); } catch { /* ignore */ } }
   layout();
-  if (overlayMode === 'find' || overlayMode === 'pwfill' || (overlayMode === 'pwsave' && pwSaveState && pwSaveState.tabId !== id) || (overlayMode === 'pwreuse' && pwReuseState && pwReuseState.tabId !== id)) closeOverlay(false);
-  focusActive();
+  if (overlayMode === 'find' || overlayMode === 'suggest' || overlayMode === 'pwfill' || (overlayMode === 'pwsave' && pwSaveState && pwSaveState.tabId !== id) || (overlayMode === 'pwreuse' && pwReuseState && pwReuseState.tabId !== id)) closeOverlay(false);
+  focusActive(switched);
   askPump();
   pushStateSoon();
 }
 
-function focusActive() {
+function focusActive(switched = false) {
   const tab = activeTab();
   if (!tab || !tab.view) return;
   if (privateLocked && tab.private) { ui.focus(); return; }
-  if (tab.url.startsWith(NEWTAB)) { ui.focus(); ui.send('ui:focusOmnibox'); }
+  if (tab.url.startsWith(NEWTAB)) { ui.focus(); ui.send('ui:focusOmnibox', switched); }
   else tab.view.webContents.focus();
 }
 
@@ -2512,6 +2652,8 @@ function closeTab(id) {
   detachView(tab);
   if (tab.view) tab.view.webContents.close();
   tabs.splice(i, 1);
+  pwUsernames.delete(id);
+  if (pwSaveState && pwSaveState.tabId === id) { pwSaveState = null; if (overlayMode === 'pwsave') closeOverlay(false); }
   if (tab.private && !tabs.some((x) => x.partition === tab.partition)) {
     // Last tab of this private session: wipe its cookies, storage and cache from memory now.
     const ses = session.fromPartition(tab.partition);
@@ -2859,6 +3001,7 @@ function pushState() {
       url: displayUrl(t.url), rawUrl: t.url, canGoBack: t.canGoBack, canGoForward: t.canGoForward, loading: t.loading,
       private: t.private, blocked: t.blocked, secure: t.url.startsWith('https:'), internal: t.url.startsWith('vanta:'),
       shieldsUp: shieldsUpFor(t.url) && /^https?:/.test(t.url), bookmarked: isBookmarked(t.url),
+      tint: /^https?:/.test(t.url) ? t.tint || '' : '',
       zoom: t.zoom, reader: t.url.startsWith('vanta://reader/'), readerable: !!t.readerable && !!READER_SRC,
     } : null,
     settings: settings(),
@@ -2877,6 +3020,7 @@ function pushState() {
       return { id: a.id, name: a.name, color: a.color, icon: a.icon, separate: a.separate, open: !!x, active: !!x && x.id === activeId, badge: a.badge && x ? x.badge : 0, notify: a.notify, audible: !!x && x.audible };
     }),
     workspace: { ...wsById(data.activeWorkspace), count: data.workspaces.length, index: data.workspaces.findIndex((w) => w.id === data.activeWorkspace) },
+    mixer: { playing: !mixer.muteAll && tabs.some((x) => x.audible && !x.muted), muteAll: mixer.muteAll },
     vpn: { state: vpnStatus.state, server: vpnCurrent() ? vpnCurrent().name : '', error: vpnStatus.error, servers: data.vpn.servers.length },
   });
 }
@@ -2970,8 +3114,9 @@ async function profileAction(name, arg) {
         return { ok: false, error: `Couldn’t delete it — close that profile’s window first. (${e.code || e.message})` };
       }
       try { fs.rmSync(avatarFile(x.id), { force: true }); } catch { /* ignore */ }
-      p.list = p.list.filter((y) => y !== x);
-      writeProfiles(p); profilesChanged();
+      const now = readProfiles(); // it may have changed while the question was open
+      now.list = now.list.filter((y) => y.id !== x.id);
+      writeProfiles(now); profilesChanged();
       return { ok: true };
     }
     default: return undefined;
@@ -3016,7 +3161,6 @@ function closeOverlay(refocus = true) {
   if (was === 'find') { const t = activeTab(); if (t && t.view) t.view.webContents.stopFindInPage('clearSelection'); }
   if (was === 'suggest') { suggestState = { items: [], selected: -1 }; }
   if (was === 'pwfill') pwFillState = null;
-  if (was === 'pwsave') pwSaveState = null;
   if (was === 'pwreuse') pwReuseState = null;
   if (was === 'perm') askShown = null; else setTimeout(askPump, 60); // a waiting question shows once the panel is gone
   if (was === 'extpopup' && extPopup) closeExtPopup();
@@ -3049,6 +3193,7 @@ function commandList() {
     { id: 'duplicateTab', label: 'Duplicate tab', icon: 'copy' },
     { id: 'pinTab', label: t && t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin' },
     { id: 'muteTab', label: t && t.muted ? 'Unmute tab' : 'Mute tab', icon: 'sound' },
+    { id: 'soundManager', label: 'Sound manager', icon: 'sound', keywords: 'volume mixer mute audio music louder quieter' },
     { id: 'split', label: split ? 'Exit split view' : 'Split view (side by side)', hint: 'Ctrl+\\', icon: 'split' },
     { id: 'verticalTabs', label: s.verticalTabs ? 'Switch to horizontal tabs' : 'Switch to vertical tabs', hint: 'Ctrl+Shift+S', icon: 'sidebar' },
     { id: 'focusMode', label: focusMode ? 'Exit focus mode' : 'Focus mode (hide browser UI)', hint: 'Ctrl+Shift+F', icon: 'focus', keywords: 'zen distraction' },
@@ -3185,6 +3330,7 @@ function setSetting(key, value, { trusted = false } = {}) {
   if (key === 'accent' || key === 'accentA' || key === 'accentB') sendTheme();
   if (key === 'uiFont' || LOOK_KEYS.has(key)) applyFontEverywhere();
   if (key === 'density') updateTitleBar();
+  if (key === 'corners' || key === 'pageFrame') layout();
   if (key === 'uiScale') { applyUiScale(); updateTitleBar(); }
   if (key === 'devtoolsTheme') for (const t of tabs) if (t.devtools) applyDevtoolsTheme(t.devtools.view);
   if (key === 'secureDns') { applySecureDns(); for (const ses of hardened) ses.closeAllConnections().catch(() => {}); }
@@ -3201,7 +3347,7 @@ function setSetting(key, value, { trusted = false } = {}) {
   }
   if (key === 'forceDark' && win) {
     dialog.showMessageBox(win, { type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1, noLink: true, message: 'Restart Vanta to apply dark mode for websites.' })
-      .then((r) => { if (r.response === 0) { app.relaunch(); app.quit(); } });
+      .then((r) => { if (r.response === 0) { closeConfirmed = true; app.relaunch(); app.quit(); } });
   }
   pushStateSoon();
   refreshShieldsPanel();
@@ -3275,7 +3421,7 @@ function lookCss(wc, url) {
         .tab + .tab::before { content: ""; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 1px; background: var(--line2); }
         body.vertical .tab.active { background: var(--bg3) !important; }\n`;
     }
-    const hide = { tbReload: '#b-reload', tbForward: '#b-forward', tbShields: '#shields', tbStar: '#star', tbExtensions: '#b-ext, #ext-actions', tbSplit: '#b-split', tbPalette: '#b-palette', tbVpn: '#b-vpn' };
+    const hide = { tbReload: '#b-reload', tbForward: '#b-forward', tbShields: '#shields', tbStar: '#star', tbExtensions: '#b-ext, #ext-actions', tbSplit: '#b-split', tbPalette: '#b-palette', tbVpn: '#b-vpn', tbSound: '#b-sound' };
     const hidden = Object.entries(hide).filter(([k]) => s[k] === false).map(([, sel]) => sel);
     if (hidden.length) css += `${hidden.join(', ')} { display: none !important; }\n`;
   }
@@ -3288,6 +3434,7 @@ function lookCss(wc, url) {
       : isOverlay ? '.card { border-radius: 22px !important; } .vm-row, .vm-zoom, .vm-head { border-radius: 12px !important; } .vm-sb { border-radius: 14px !important; }\n'
         : '.card, .group, #stats { border-radius: 22px !important; } .btn, #search, .search { border-radius: 999px !important; } .site .ico { border-radius: 50% !important; }\n';
   }
+  if (s.motion === false) css += '*:not(.spinner), *::before, *::after { animation: none !important; transition: none !important; }\n';
   if (s.customCss && (isUi || isOverlay || url.startsWith('vanta://'))) css += `\n/* your custom CSS */\n${s.customCss}\n`;
   return css;
 }
@@ -3416,10 +3563,11 @@ async function clearBrowsingData() {
 // Commands that never touch the current page, so they work while a locked private tab is shown.
 const LOCK_SAFE = new Set(['newTab', 'newPrivateTab', 'closeTab', 'nextTab', 'prevTab', 'tabIndex', 'reopenTab', 'settings', 'palette', 'history', 'passwords',
   'downloads', 'focusOmnibox', 'verticalTabs', 'appRail', 'bookmarksBar', 'feedback', 'support', 'newWorkspace', 'dnd', 'checkUpdates', 'installUpdate',
-  'toggleVpn', 'addApp', 'focusMode', 'fullscreen', 'split', 'extensions', 'webStore', 'clearData']);
+  'toggleVpn', 'addApp', 'focusMode', 'fullscreen', 'split', 'extensions', 'webStore', 'clearData', 'soundManager']);
 function runCommand(cmd, arg) {
   if (cmd === 'unlockPrivate') { unlockPrivateTabs(); return; }
   if (privateLocked && activeTab() && activeTab().private && !LOCK_SAFE.has(cmd) && !cmd.startsWith('app:') && !cmd.startsWith('ws:')) { unlockPrivateTabs(); return; }
+  if (cmd === 'soundManager') { ui.send('ui:openMixer'); return; }
   if (cmd === 'reader') { toggleReader(); return; }
   if (cmd === 'feedback') { openFeedback(); return; }
   if (cmd === 'support') { openSupport(); return; }
@@ -3440,7 +3588,7 @@ function runCommand(cmd, arg) {
     case 'reopenTab': reopenTab(); break;
     case 'duplicateTab': if (t) createTab(t.url, { afterActive: true, private: t.private, partition: t.partition }); break;
     case 'pinTab': if (t) togglePin(t); break;
-    case 'muteTab': if (t) { t.muted = !t.muted; if (wc) wc.setAudioMuted(t.muted); pushStateSoon(); } break;
+    case 'muteTab': if (t) muteTab(t, !t.muted); break;
     case 'split': toggleSplit(); break;
     case 'verticalTabs': setSetting('verticalTabs', !settings().verticalTabs); break;
     case 'focusMode': focusMode = !focusMode; updateTitleBar(); pushStateSoon(); break;
@@ -3504,8 +3652,8 @@ function runCommand(cmd, arg) {
     case 'sleepOthers': for (const x of tabs) sleepTab(x); break;
     case 'closeOthers': for (const x of visibleTabs().filter((x) => x.id !== activeId && !x.pinned)) closeTab(x.id); break;
     case 'closeRight': { const vis = visibleTabs(); const i = vis.indexOf(t); if (i === -1) break; for (const x of vis.slice(i + 1)) closeTab(x.id); break; }
-    case 'zoomIn': if (wc) { t.zoom = Math.min(5, +(wc.getZoomFactor() + 0.1).toFixed(2)); wc.setZoomFactor(t.zoom); pushStateSoon(); } break;
-    case 'zoomOut': if (wc) { t.zoom = Math.max(0.25, +(wc.getZoomFactor() - 0.1).toFixed(2)); wc.setZoomFactor(t.zoom); pushStateSoon(); } break;
+    case 'zoomIn': if (wc) zoomPage(t, wc, 0.1); break;
+    case 'zoomOut': if (wc) zoomPage(t, wc, -0.1); break;
     case 'zoomReset': if (wc) { t.zoom = 1; wc.setZoomFactor(1); pushStateSoon(); } break;
     case 'print': if (wc) wc.print(); break;
     case 'devtools': if (t && t.view) { if (t.devtools) closeDevtools(t); else openDevtools(t); } break;
@@ -3661,11 +3809,13 @@ function pageContextMenu(tab, wc, p) {
   const T = [];
   const sep = { type: 'separator' };
   const opt = { private: tab.private, partition: tab.partition };
+  const here = wc.getURL();
   if (p.linkURL) {
+    const enabled = linkAllowed(p.linkURL, here);
     T.push(
-      { label: 'Open link in new tab', click: () => createTab(p.linkURL, { afterActive: true, background: true, ...opt }) },
-      { label: 'Open link in split view', click: () => { const n = createTab(p.linkURL, { afterActive: true, background: true, ...opt }); splitWith(n.id); } },
-      { label: 'Open link in private tab', click: () => createTab(p.linkURL, { afterActive: true, private: true }) },
+      { label: 'Open link in new tab', enabled, click: () => createTab(p.linkURL, { afterActive: true, background: true, ...opt }) },
+      { label: 'Open link in split view', enabled, click: () => { const n = createTab(p.linkURL, { afterActive: true, background: true, ...opt }); splitWith(n.id); } },
+      { label: 'Open link in private tab', enabled, click: () => createTab(p.linkURL, { afterActive: true, private: true }) },
       { label: 'Copy link', click: () => clipboard.writeText(p.linkURL) },
       { label: 'Copy clean link', click: () => clipboard.writeText(stripTracking(p.linkURL) || p.linkURL) },
       sep,
@@ -3673,7 +3823,7 @@ function pageContextMenu(tab, wc, p) {
   }
   if (p.mediaType === 'image' && p.srcURL) {
     T.push(
-      { label: 'Open image in new tab', click: () => createTab(p.srcURL, { afterActive: true, background: true, ...opt }) },
+      { label: 'Open image in new tab', enabled: linkAllowed(p.srcURL, here), click: () => createTab(p.srcURL, { afterActive: true, background: true, ...opt }) },
       { label: 'Copy image', click: () => wc.copyImageAt(p.x, p.y) },
       { label: 'Save image…', click: () => { userDownloads.set(p.srcURL, Date.now() + 30000); wc.downloadURL(p.srcURL); } },
       sep,
@@ -3731,7 +3881,7 @@ function tabContextMenu(id) {
     { label: 'Reload', click: () => t.view ? t.view.webContents.reload() : activate(id) },
     { label: 'Duplicate', click: () => createTab(t.url, { index: tabs.indexOf(t) + 1, private: t.private, partition: t.partition }) },
     { label: t.pinned ? 'Unpin' : 'Pin', click: () => togglePin(t) },
-    { label: t.muted ? 'Unmute site' : 'Mute site', click: () => { t.muted = !t.muted; if (t.view) t.view.webContents.setAudioMuted(t.muted); pushStateSoon(); } },
+    { label: t.muted ? 'Unmute site' : 'Mute site', click: () => muteTab(t, !t.muted) },
     { label: 'Open in split view', enabled: id !== activeId, click: () => splitWith(id) },
     { label: 'Sleep tab (free memory)', enabled: !!t.view && id !== activeId && !t.private, click: () => sleepTab(t) },
     sep,
@@ -3847,6 +3997,84 @@ function mainMenu(rect) {
   const r = rect && Number.isFinite(rect.x) ? rect : (() => { const [w] = win.getContentSize(); return { x: w - 44, y: 44, width: 32, height: 32 }; })();
   openOverlay('menu', { anchor: r, data: mainMenuData() });
 }
+// ── sound manager (the speaker button) ──
+// Every tab that makes sound (or did, or that you changed), with its own volume and mute, plus one for all.
+// The master settings last until Vanta closes, so a forgotten "mute all" never makes tomorrow's video silent.
+const mixer = { master: 1, muteAll: false };
+const mixerInfo = new Map(); // tab id -> { n, playing, title, artist }
+const MIXER_KEEP = 15 * 60000;
+const volumeOf = (t) => (t.volume == null ? 1 : t.volume) * mixer.master;
+function applySound(t) {
+  if (!t.view || t.view.webContents.isDestroyed()) return;
+  const wc = t.view.webContents;
+  wc.setAudioMuted(!!t.muted || mixer.muteAll);
+  mixerPage.setVolume(wc, volumeOf(t)).catch(() => {});
+}
+function muteTab(t, on) { t.muted = !!on; if (!t.soundAt) t.soundAt = Date.now(); applySound(t); pushStateSoon(); refreshMixer(); }
+const mixerTabs = () => tabs.filter((t) => t.view && (t.audible || t.muted || (t.volume != null && t.volume !== 1) || (t.soundAt && Date.now() - t.soundAt < MIXER_KEEP)));
+function mixerData() {
+  const s = settings();
+  for (const id of mixerInfo.keys()) if (!getTab(id)) mixerInfo.delete(id);
+  return {
+    master: mixer.master, muteAll: mixer.muteAll,
+    own: { on: !!s.sounds, volume: s.soundVolume || 'normal' },
+    tabs: mixerTabs().map((t) => {
+      const hidden = privateLocked && t.private; // a locked private tab stays a secret here too
+      const i = mixerInfo.get(t.id) || {};
+      return {
+        id: t.id, title: hidden ? 'Private tab (locked)' : t.title || displayUrl(t.url) || 'New Tab',
+        sub: hidden ? '' : [i.title, i.artist].filter(Boolean).join(' · ') || (getHostname(t.url) || '').replace(/^www\./, ''),
+        favicon: t.private ? null : t.favicon, private: t.private, active: t.id === activeId,
+        audible: !!t.audible && !t.muted && !mixer.muteAll, playing: !!i.playing || !!t.audible, canPlay: !hidden && (i.n || 0) > 0,
+        muted: !!t.muted, volume: t.volume == null ? 1 : t.volume,
+        fixed: !!t.audible && i.n === 0, // makes sound in a way that only muting can reach
+      };
+    }),
+  };
+}
+let mixerTimer = 0;
+let mixerBusy = false;
+async function refreshMixer() {
+  if (overlayMode !== 'mixer') return;
+  overlay.webContents.send('ov:update', mixerData());
+  if (mixerBusy) return;
+  mixerBusy = true;
+  try {
+    await Promise.all(mixerTabs().map(async (t) => { const i = await mixerPage.media(t.view && t.view.webContents); mixerInfo.set(t.id, i); }));
+  } catch { /* a tab closed meanwhile */ } finally { mixerBusy = false; }
+  if (overlayMode !== 'mixer') return;
+  overlay.webContents.send('ov:update', mixerData());
+  clearTimeout(mixerTimer);
+  mixerTimer = setTimeout(refreshMixer, 1500);
+}
+function openMixer(rect) {
+  const r = rect && Number.isFinite(rect.x) && rect.width > 0 ? rect : (() => { const [w] = win.getContentSize(); return { x: w - 120, y: 44, width: 32, height: 32 }; })();
+  openOverlay('mixer', { anchor: r, data: mixerData() }).then(refreshMixer);
+}
+const unit = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+function mixerAction(action, id, value) {
+  const t = id == null ? null : getTab(Number(id));
+  switch (action) {
+    case 'volume': if (t) { t.volume = unit(value); if (t.muted && t.volume > 0) t.muted = false; applySound(t); } break;
+    case 'mute': if (t) muteTab(t, !t.muted); break;
+    case 'solo': if (t) { // only this one: again to bring the others back
+      const others = mixerTabs().filter((x) => x !== t);
+      const on = t.muted || others.some((x) => !x.muted);
+      if (t.muted) muteTab(t, false);
+      others.forEach((x) => muteTab(x, on));
+    } break;
+    case 'play': if (t && t.view && !(privateLocked && t.private)) { mixerPage.media(t.view.webContents, true).then((i) => { mixerInfo.set(t.id, i); refreshMixer(); }).catch(() => {}); } return;
+    case 'go': if (t) { closeOverlay(false); if (t.ws && t.ws !== data.activeWorkspace && !t.app) switchWorkspace(t.ws); activate(t.id); } return;
+    case 'master': mixer.master = unit(value); if (mixer.muteAll && mixer.master > 0) mixer.muteAll = false; tabs.forEach(applySound); break;
+    case 'muteAll': mixer.muteAll = !mixer.muteAll; tabs.forEach(applySound); break;
+    case 'reset': mixer.master = 1; mixer.muteAll = false; tabs.forEach((x) => { x.volume = 1; x.muted = false; applySound(x); }); break;
+    case 'own': setSetting('sounds', !settings().sounds); break;
+    case 'ownVolume': if (['quiet', 'normal', 'loud'].includes(value)) setSetting('soundVolume', value); break;
+    default: return;
+  }
+  pushStateSoon(); refreshMixer();
+}
+
 // ── downloads panel (the ↓ button) ──
 function downloadsPanelData() {
   return {
@@ -3874,7 +4102,7 @@ function downloadsPanel(rect) {
   openOverlay('downloads', { anchor: r, data: downloadsPanelData() });
 }
 function downloadsAction(action, id) {
-  if (action === 'folder') { shell.openPath(app.getPath('downloads')); closeOverlay(false); return; }
+  if (action === 'folder') { shell.openPath(downloadDir()); closeOverlay(false); return; }
   if (action === 'clear') {
     for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1);
     pushStateSoon();
@@ -3899,11 +4127,13 @@ function downloadsAction(action, id) {
 
 // ───────────────────────────── password manager ─────────────────────────────
 let vault = null;
-const getVault = () => { if (!vault) { vault = new Vault(path.join(app.getPath('userData'), 'passwords.vault')); vault.load(); } return vault; };
+const getVault = () => { if (!vault) { vault = new Vault(path.join(app.getPath('userData'), 'passwords.vault')); vault.load(); } else if (!vault.loaded) vault.load(); return vault; };
 let pwFillState = null; // { tabId, frame, origin, items, newPassword }
 let pwSaveState = null; // { tabId, origin, username, password, existingId }
 let pwVerifiedUntil = 0;
-let pwLastSubmit = 0;
+let pwLastSubmit = { at: 0, key: '' };
+let pwMaybe = null; // a click that may have been a sign-in: { tabId, origin, sub, at }
+const pwPopups = new Map(); // sign-in windows a page opened: webContents id -> the tab it belongs to
 const pwUsernames = new Map(); // tabId -> account name from step one of a username-first sign-in
 
 // Windows Hello (PIN / face / fingerprint) before passwords are shown, copied or exported. Valid for 1 minute.
@@ -3920,7 +4150,8 @@ function windowsHello(reason) {
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', HELLO_PS],
       { env: { ...process.env, VANTA_REASON: reason }, windowsHide: true, timeout: 120000 },
-      (err, stdout) => resolve(err ? 'Error' : String(stdout).trim()));
+      // Nobody answered in time: that's a no, not "Windows Hello isn't set up".
+      (err, stdout) => resolve(err ? (err.killed ? 'Canceled' : 'Error') : String(stdout).trim()));
   });
 }
 async function verifyUser(reason) {
@@ -3943,7 +4174,8 @@ let clipTimer = null;
 function copySecret(text) {
   clipboard.writeText(text);
   clearTimeout(clipTimer);
-  clipTimer = setTimeout(() => { if (clipboard.readText() === text) clipboard.clear(); }, 30000);
+  // readText returns a promise in this Electron, so it must be awaited before comparing.
+  clipTimer = setTimeout(async () => { try { if (await clipboard.readText() === text) clipboard.clear(); } catch { /* ignore */ } }, 30000);
 }
 
 const frameOrigin = (frame) => { try { return originOf(frame.url); } catch { return null; } };
@@ -3996,7 +4228,7 @@ function pwPick(i) {
     const entry = getVault().get(item.id);
     if (!entry) return;
     st.frame.send('pw:fill', { username: entry.username, password: entry.password });
-    getVault().markUsed(entry.id);
+    try { getVault().markUsed(entry.id); } catch (e) { debug('vault', e.message); }
     pwUsernames.set(tab.id, { id: entry.id, value: entry.username, site: siteOf(st.origin), at: Date.now() });
   }
   tab.view.webContents.focus();
@@ -4005,7 +4237,7 @@ function pwPick(i) {
 // "You typed your PayPal password on another site": a password saved for one site, typed on a site it
 // isn't saved for, is the classic sign of a fake sign-in page. Checked on this PC only.
 let pwReuseState = null; // { tabId, site, targets: [origin] }
-function reusedPasswordWarning(tab, origin, password) {
+function reusedPasswordWarning(tab, origin, password, sub) {
   if (!settings().pwReuseWarn) return false;
   const pv = getVault();
   if (pv.error || !pv.available()) return false;
@@ -4015,7 +4247,7 @@ function reusedPasswordWarning(tab, origin, password) {
   if (!same.length) return false;
   if (same.some((x) => siteOf(x.origin) === site) || pv.matchesFor(origin).some(({ e: m }) => m.password === password)) return false;
   const targets = [...new Set(same.map((x) => x.origin))];
-  pwReuseState = { tabId: tab.id, site, targets };
+  pwReuseState = { tabId: tab.id, site, targets, origin, sub };
   const hosts = targets.map((o) => new URL(o).hostname);
   const [ww] = win.getContentSize();
   const width = 380, height = 262;
@@ -4032,19 +4264,40 @@ function pwReuseAction(action) {
     if (!data.pwReuseOk.includes(st.site)) data.pwReuseOk.push(st.site);
     saveSoon();
     ui.send('ui:toast', `OK. Vanta won’t warn about this on ${st.site} again.`);
+    const tab = getTab(st.tabId);
+    if (tab) offerSave(tab, st.origin, st.sub);
   } else if (action === 'change' && st.targets[0]) {
     createTab(st.targets[0], { afterActive: true });
   }
 }
 function onPwSubmitted(e, sub) {
-  const tab = tabByWc.get(e.sender.id);
+  const tab = tabByWc.get(e.sender.id) || getTab(pwPopups.get(e.sender.id));
   const frame = e.senderFrame;
   if (!tab || !frame || frame !== e.sender.mainFrame) return;
-  if (!sub || typeof sub.password !== 'string' || !sub.password || sub.password.length > 500) return;
-  if (Date.now() - pwLastSubmit < 3000) return;
-  pwLastSubmit = Date.now();
   const origin = frameOrigin(frame);
-  if (origin && reusedPasswordWarning(tab, origin, sub.password)) return; // private tabs too: that's where scams get opened
+  if (!origin) return;
+  if (!sub || typeof sub.password !== 'string' || !sub.password || sub.password.length > 500) return;
+  sub = { username: typeof sub.username === 'string' ? sub.username : '', password: sub.password, generated: !!sub.generated, maybe: !!sub.maybe };
+  if (sub.maybe) { pwMaybe = { tabId: tab.id, origin, sub, at: Date.now() }; return; }
+  pwSignedIn(tab, origin, sub);
+}
+// The page went somewhere else right after such a click: it was a sign-in.
+function pwNavigated(tab) {
+  const m = pwMaybe;
+  if (!m || m.tabId !== tab.id) return;
+  pwMaybe = null;
+  if (Date.now() - m.at < 10000) pwSignedIn(tab, m.origin, m.sub);
+}
+function pwSignedIn(tab, origin, sub) {
+  pwMaybe = null;
+  // The same sign-in told twice (a double click, Enter and a click) asks once.
+  const key = `${tab.id}|${origin}|${sub.password}`;
+  if (pwLastSubmit.key === key && Date.now() - pwLastSubmit.at < 3000) return;
+  pwLastSubmit = { at: Date.now(), key };
+  if (reusedPasswordWarning(tab, origin, sub.password, sub)) return; // private tabs too: that's where scams get opened
+  offerSave(tab, origin, sub);
+}
+function offerSave(tab, origin, sub) {
   if (tab.private || !settings().offerSavePasswords) return;
   const pv = getVault();
   if (!origin || pv.error || pv.isNever(origin)) return;
@@ -4055,14 +4308,20 @@ function onPwSubmitted(e, sub) {
   // Already saved for this site (also as an imported login.example.com / http:// entry)? Nothing to ask.
   if (pv.matchesFor(origin).some(({ e: m }) => m.password === sub.password && (!username || m.username === username))) return;
   const same = pv.entries.find((x) => x.origin === origin && x.username === username);
-  pwSaveState = { tabId: tab.id, origin, username, password: sub.password, existingId: same ? same.id : null };
+  pwSaveState = { tabId: tab.id, origin, username, password: sub.password, existingId: same ? same.id : null, generated: !!sub.generated, at: Date.now() };
+  // Something you're busy with stays open, and this comes right after it.
+  if (!overlayMode || ['pwfill', 'pwsave', 'suggest'].includes(overlayMode)) { if (tab.id === activeId || (split && split.includes(tab.id))) showPwSave(); }
+}
+function showPwSave() {
+  const st = pwSaveState;
   const [ww] = win.getContentSize();
   const width = 360, height = 214;
-  openOverlay('pwsave', { host: new URL(origin).hostname, username, length: sub.password.length, update: !!same, generated: !!sub.generated },
+  openOverlay('pwsave', { host: new URL(st.origin).hostname, username: st.username, length: st.password.length, update: !!st.existingId, generated: st.generated },
     { x: ww - width - 12, y: (contentRect && contentRect.y) || 90, width, height });
 }
 function pwSaveAction(action, username) {
   const st = pwSaveState;
+  pwSaveState = null;
   closeOverlay(false);
   if (!st) return;
   const pv = getVault();
@@ -4085,6 +4344,7 @@ function openPasswords() {
   if (existing) activate(existing.id); else createTab('vanta://passwords/');
 }
 
+const saveProblem = (e) => (['EBUSY', 'EPERM', 'EACCES'].includes(e.code) ? 'it’s open in another program, or that folder is protected.' : e.message);
 async function importPasswordsCsv() {
   const r = await dialog.showOpenDialog(win, {
     title: 'Import passwords (.csv exported from Chrome, Edge, Brave, Firefox…)', properties: ['openFile'],
@@ -4119,6 +4379,7 @@ async function importPasswordsCsv() {
 }
 
 async function exportPasswordsCsv() {
+  if (getVault().error) return { ok: false, error: getVault().error };
   const c = await dialog.showMessageBox(win, {
     type: 'warning', buttons: ['Export…', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
     message: 'Export your passwords?',
@@ -4128,7 +4389,7 @@ async function exportPasswordsCsv() {
   if (!(await verifyUser('Vanta wants to export your saved passwords'))) return false;
   const r = await dialog.showSaveDialog(win, { title: 'Export passwords', defaultPath: path.join(app.getPath('documents'), 'Vanta Passwords.csv'), filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (r.canceled || !r.filePath) return false;
-  fs.writeFileSync(r.filePath, getVault().toCsv());
+  try { fs.writeFileSync(r.filePath, getVault().toCsv()); } catch (e) { return { ok: false, error: `Couldn’t save the file: ${saveProblem(e)}` }; }
   shell.showItemInFolder(r.filePath);
   return true;
 }
@@ -4502,7 +4763,7 @@ async function loadLocalExtensions() {
 // Chromium's load errors start with our own folder path; keep only the reason.
 function extLoadError(e) {
   const m = String((e && e.message) || e || '').replace(/^Loading extension at .*? failed with:\s*/i, '').trim();
-  return m ? (/[.!?]$/.test(m) ? m : `.`) : 'Unknown error.';
+  return m ? (/[.!?]$/.test(m) ? m : `${m}.`) : 'Unknown error.';
 }
 // .crx = small signed header + a normal zip (CRX2 or CRX3).
 function crxToZip(buf) {
@@ -4932,8 +5193,8 @@ async function settingsAction(name, arg) {
     case 'removeWallpaper': return removeWallpaper();
     case 'resetLook': {
       if (!(await confirm('Reset Vanta’s look?', 'Theme, colors, font, layout, toolbar, new tab page and custom CSS go back to the defaults. Nothing else changes.', 'Reset look'))) return false;
-      for (const k of [...LOOK_KEYS, 'uiFont', 'uiScale', 'verticalTabs', 'bookmarksBar', 'ntpWallpaper', 'ntpDim', 'ntpName', 'ntpClock24', 'ntpGreeting', 'ntpSearch', 'ntpClock', 'ntpTopSites', 'ntpStats', 'ntpTips', 'ntpAurora']) data.settings[k] = DEFAULT_SETTINGS[k];
-      sendTheme(); applyFontEverywhere(); applyUiScale(); updateTitleBar(); saveSoon(); pushStateSoon(); broadcastSettings();
+      for (const k of [...LOOK_KEYS, 'uiFont', 'uiScale', 'verticalTabs', 'bookmarksBar', 'ntpWallpaper', 'ntpDim', 'ntpName', 'ntpClock24', 'ntpGreeting', 'ntpSearch', 'ntpClock', 'ntpTopSites', 'ntpStats', 'ntpTips', 'ntpAurora', 'siteTint']) data.settings[k] = DEFAULT_SETTINGS[k];
+      sendTheme(); applyFontEverywhere(); applyUiScale(); updateTitleBar(); layout(); saveSoon(); pushStateSoon(); broadcastSettings();
       return true;
     }
     case 'removeFont': {
@@ -4975,7 +5236,7 @@ async function settingsAction(name, arg) {
     case 'exportBookmarks': {
       const r = await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: path.join(app.getPath('documents'), 'vanta-bookmarks.html'), filters: [{ name: 'Bookmarks HTML', extensions: ['html'] }] });
       if (r.canceled || !r.filePath) return false;
-      fs.writeFileSync(r.filePath, bookmarksFileHtml());
+      try { fs.writeFileSync(r.filePath, bookmarksFileHtml()); } catch (e) { return { ok: false, error: `Couldn’t save the file: ${saveProblem(e)}` }; }
       shell.showItemInFolder(r.filePath);
       return true;
     }
@@ -5036,7 +5297,10 @@ async function settingsAction(name, arg) {
     case 'resetStats': data.stats = { blocked: 0, upgraded: 0, paramsStripped: 0, cookiesBlocked: 0 }; saveSoon(); return true;
     case 'resetSettings': {
       if (!(await confirm('Reset all settings to their defaults?', 'Bookmarks, history and site exceptions are kept.', 'Reset'))) return false;
+      const was = settings();
       data.settings = { ...DEFAULT_SETTINGS };
+      // These only take effect when applied.
+      for (const k of ['secureDns', 'annoyances', 'forceDark']) if (was[k] !== DEFAULT_SETTINGS[k]) setSetting(k, DEFAULT_SETTINGS[k]);
       for (const ses of hardened) ses.setSpellCheckerEnabled(true);
       updateTitleBar(); sendTheme(); applyFontEverywhere(); applyUiScale(); saveSoon(); pushStateSoon(); refreshShieldsPanel();
       return true;
@@ -5096,6 +5360,9 @@ function wireIpc() {
   ipcMain.on('ui:openApp', fromUI((id) => openApp(String(id))));
   ipcMain.on('ui:moveApp', fromUI((id, to) => moveApp(String(id), to)));
   ipcMain.on('ui:appMenu', fromUI((id, rect) => { const d = appMenuData(String(id)); if (d) openOverlay('menu', { anchor: rect, data: d }); }));
+  ipcMain.on('ui:mixer', fromUI((rect) => { if (overlayMode === 'mixer') closeOverlay(true); else openMixer(rect); }));
+  ipcMain.on('ui:muteTab', fromUI((id) => { const t = getTab(id); if (t) muteTab(t, !t.muted); }));
+  ipcMain.on('ov:mixer', fromOverlay((action, id, value) => mixerAction(String(action), id, value)));
   ipcMain.on('ui:vpnMenu', fromUI((rect) => openVpnPanel(rect)));
   ipcMain.on('ov:vpnToggle', fromOverlay(() => { if (overlayMode === 'vpn' && data.vpn.servers.length) vpnSet({ on: !data.vpn.on }); }));
   ipcMain.on('ov:vpnUse', fromOverlay((id) => { if (overlayMode === 'vpn') vpnSet({ on: true, current: String(id) }); }));
@@ -5213,11 +5480,12 @@ function wireIpc() {
   ipcMain.on('ui:bookmarkMenu', fromUI((id) => bookmarkContextMenu(String(id))));
   ipcMain.on('ui:bookmarksOverflow', fromUI((from, rect) => overflowMenu(Number(from) || 0, rect)));
   ipcMain.on('ui:barMenu', fromUI(() => barContextMenu()));
+  ipcMain.on('ui:urlMenu', fromUI((o) => urlContextMenu({ selection: !!(o && o.selection), empty: !!(o && o.empty) })));
   ipcMain.on('ui:railMenu', fromUI(() => railContextMenu()));
   ipcMain.on('ui:unlockPrivate', fromUI(() => { unlockPrivateTabs(); }));
-  ipcMain.on('ui:moveBookmark', fromUI((id, to, into) => moveBookmark(String(id), Number(to), into ? String(into) : null)));
+  ipcMain.on('ui:moveBookmark', fromUI((id, to, into) => moveBookmark(String(id), to == null ? null : Number(to), into ? String(into) : null)));
 
-  ipcMain.on('ov:close', fromOverlay(() => closeOverlay(true)));
+  ipcMain.on('ov:close', fromOverlay(() => { if (overlayMode === 'pwsave') pwSaveState = null; closeOverlay(true); }));
   ipcMain.on('ov:promptResult', fromOverlay((value) => {
     const r = promptResolve;
     promptResolve = null;
@@ -5305,7 +5573,7 @@ function wireIpc() {
       ntp: {
         clock: s.ntpClock, topSites: s.ntpTopSites, stats: s.ntpStats, tips: s.ntpTips, aurora: s.ntpAurora,
         wallpaper: s.ntpWallpaper, wallUrl: s.ntpWallpaper === 'image' ? wallpaperUrl() : '', dim: s.ntpDim,
-        name: s.ntpName, clock24: s.ntpClock24, greeting: s.ntpGreeting, search: s.ntpSearch,
+        name: s.ntpName, motion: s.motion, clock24: s.ntpClock24, greeting: s.ntpGreeting, search: s.ntpSearch,
         base: (THEMES[s.themeBase] || THEMES.midnight).bg,
       },
     };
@@ -5327,7 +5595,8 @@ function wireIpc() {
     return ok;
   }));
   ipcMain.handle('settings:action', fromSettingsPage(async (_e, name, arg) => {
-    const r = await settingsAction(String(name), arg);
+    let r;
+    try { r = await settingsAction(String(name), arg); } catch (e) { console.error('settings:', e); r = { ok: false, error: `That didn’t work: ${e.message}` }; }
     broadcastSettings();
     return r;
   }));
@@ -5440,6 +5709,14 @@ function wireIpc() {
       case 'copyClean': clipboard.writeText(stripTracking(url) || url); break;
       default: break;
     }
+  }));
+  ipcMain.handle('page:shortcutOrder', fromNewTab((_e, ids) => {
+    if (!Array.isArray(ids)) return { ok: false };
+    const at = new Map(ids.slice(0, 100).map((id, i) => [String(id), i]));
+    // One added in another window meanwhile keeps its place at the end.
+    data.shortcuts = data.shortcuts.map((s, i) => [at.has(s.id) ? at.get(s.id) : 1000 + i, s]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    saveSoon(); broadcastSettings();
+    return { ok: true };
   }));
   ipcMain.handle('page:shortcutRemove', fromNewTab((_e, id) => {
     data.shortcuts = data.shortcuts.filter((x) => x.id !== String(id));
@@ -5776,7 +6053,8 @@ function checkForUpdates(manual) {
   if (!updater) { if (manual && ui) ui.send('ui:toast', 'Updates work in the installed version of Vanta'); return; }
   if (!manual && !settings().autoUpdate) return;
   if (['checking', 'downloading', 'ready'].includes(updateState.status)) {
-    if (manual && updateState.status === 'ready' && ui) ui.send('ui:toast', 'A Vanta update is ready. Restart to update.');
+    if (manual && ui) ui.send('ui:toast', { ready: 'A Vanta update is ready. Restart to update.', downloading: 'An update is downloading already.', checking: 'Checking for updates…' }[updateState.status]);
+    if (manual && updateState.status === 'checking') updateState.manual = true; // say how it ends
     return;
   }
   updateState.manual = !!manual;
@@ -5980,6 +6258,7 @@ if (!app.requestSingleInstanceLock()) {
     startStep('data loaded');
     if (process.env.VANTA_TEST_STARTUP === 'throw') throw new Error('test startup error');
     applySecureDns();
+    const unclean = fs.existsSync(RUN_FILE(PROFILE_ID)); // Vanta didn't close normally last time (a crash, Windows shutting down)
     try { fs.writeFileSync(RUN_FILE(PROFILE_ID), String(process.pid)); } catch { /* ignore */ }
     app.on('will-quit', () => { try { fs.unlinkSync(RUN_FILE(PROFILE_ID)); } catch { /* ignore */ } });
     Menu.setApplicationMenu(null);
@@ -6002,25 +6281,30 @@ if (!app.requestSingleInstanceLock()) {
     // (kill switch) until it is, as when it drops.
     const vpnStart = vpnApply();
     await withTimeout(process.env.VANTA_TEST_STARTUP === 'hang' ? new Promise(() => {}) : vpnStart, 8000, 'Starting the VPN')
-      .catch((e) => { proxyConfig = vpnCurrent() ? KILL_PROXY : proxyConfig; startStep(e.message); debug('vpn', e.message); });
+      .catch((e) => { if (vpnCurrent()) { proxyConfig = KILL_PROXY; session.defaultSession.setProxy(KILL_PROXY).catch(() => {}); } startStep(e.message); debug('vpn', e.message); });
     startStep('vpn ready');
     loadBlockerNow(); // before any session or tab, so the first page is already protected
     startStep('blocker ready');
     tabSes = hardenSession(session.fromPartition('persist:vanta'));
+    // "Clear when Vanta closes" couldn't happen then, so it happens now, before the first page.
+    if (unclean && settings().clearHistoryOnExit) { historyMap.clear(); saveSoon(); }
+    if (unclean && settings().clearOnExit) await withTimeout(Promise.all([tabSes.clearStorageData(), tabSes.clearCache()]), 8000, 'Clearing browsing data').catch((e) => startStep(e.message));
     setupExtensions();
     startStep('extensions ready');
     wireIpc();
     createWindow();
     startStep('window created');
     const argUrls = launchTargets(process.argv);
-    const restore = settings().restoreSession ? (data.session || []).filter((s) => s.url && !s.url.startsWith('vanta://error')) : [];
+    const restore = settings().restoreSession ? (data.session || []).filter((s) => s && typeof s.url === 'string' && sessionUrl(s.url)) : [];
     if (restore.length) {
-      restore.forEach((s) => createTab(s.url, {
+      let activeBefore = null;
+      restore.forEach((s) => { const t = createTab(sessionUrl(s.url), {
         pinned: s.pinned, ws: s.ws, lazy: true, background: true, title: s.title,
         partition: typeof s.partition === 'string' && /^persist:vanta-app-[a-z0-9]+$/.test(s.partition) ? s.partition : null,
-      }));
+      }); if (s.active === true) activeBefore = t.id; });
       const vis = visibleTabs();
-      if (vis.length) activate(vis[vis.length - 1].id);
+      const last = vis.find((t) => t.id === activeBefore) || vis[vis.length - 1];
+      if (last) activate(last.id);
     }
     for (const u of argUrls) createTab(u);
     if (!visibleTabs().length) createTab(NEWTAB);
@@ -6041,6 +6325,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
   let exitCleaned = false;
   app.on('before-quit', (e) => {
+    // Ask first: "Clear when Vanta closes" below can't be undone by a Cancel.
+    if (mustConfirmClose()) { e.preventDefault(); confirmClose(() => app.quit()); return; }
     saveNow();
     const s = settings();
     const forgetOpen = tabSes && !s.clearOnExit ? [...new Set([...openSites(), ...forgetTimers.keys()])].filter(shouldForget) : [];

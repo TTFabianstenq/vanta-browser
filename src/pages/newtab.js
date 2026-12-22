@@ -4,10 +4,47 @@ const $ = (s) => document.querySelector(s);
 const api = window.vanta;
 
 let NTP = {};
+const calm = () => NTP.motion === false || matchMedia('(prefers-reduced-motion: reduce)').matches;
+// The clock, one box per character, so only the digit that changes rolls over. "PM" is small.
+let clockText = '';
+function drawClock(text) {
+  if (text === clockText) return;
+  const el = $('#clock');
+  const sameShape = clockText.replace(/\d/g, '0') === text.replace(/\d/g, '0');
+  const m = /^([\d\s]*\d.\d+)\s*(.*)$/.exec(text);
+  const main = m ? m[1] : text;
+  if (!sameShape || !el.children.length) {
+    el.replaceChildren(...[...main].map((c) => Object.assign(document.createElement('span'), { className: /\d/.test(c) ? 'd' : 'sep', textContent: c })));
+    if (m && m[2]) el.append(Object.assign(document.createElement('small'), { textContent: m[2] }));
+  } else {
+    [...main].forEach((c, i) => {
+      const s = el.children[i];
+      if (!s || s.textContent === c) return;
+      s.textContent = c;
+      if (!calm()) s.animate([{ transform: 'translateY(-.35em)', opacity: 0, filter: 'blur(6px)' }, { transform: 'none', opacity: 1, filter: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.9,.25,1.2)' });
+    });
+    const s = el.querySelector('small'); if (s && m) s.textContent = m[2];
+  }
+  el.setAttribute('aria-label', text);
+  clockText = text;
+}
+// Numbers count up once, when the page opens.
+let counted = false;
+function countUp(el, to, show) {
+  if (counted || calm() || document.hidden || !to) { el.textContent = show(to); return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 1100), v = 1 - Math.pow(1 - k, 4);
+    el.textContent = show(k < 1 ? Math.round(to * v) : to);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+setTimeout(() => document.body.classList.remove('intro'), 1300);
 function tick() {
   const d = new Date();
   // 24-hour: 08:09. 12-hour: 8:09 PM (no leading zero, like a normal clock).
-  $('#clock').textContent = d.toLocaleTimeString([], { hour: NTP.clock24 ? '2-digit' : 'numeric', minute: '2-digit', hour12: !NTP.clock24 });
+  drawClock(d.toLocaleTimeString([], { hour: NTP.clock24 ? '2-digit' : 'numeric', minute: '2-digit', hour12: !NTP.clock24 }));
   const h = d.getHours();
   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   const date = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
@@ -45,23 +82,58 @@ async function load() {
   const wall = n.wallpaper || 'aurora';
   document.body.dataset.wall = wall;
   if (n.base) document.body.style.backgroundColor = n.base;
-  $('.aurora').classList.toggle('off', wall !== 'aurora');
-  $('.aurora').classList.toggle('still', n.aurora === false);
+  document.body.classList.toggle('calm', calm());
+  // Live wallpaper where the PC can draw it, else the plain one.
+  const live = !!window.vantaWall && window.vantaWall.has(wall)
+    && window.vantaWall.show(wall, { a: stats.theme ? stats.theme.a : '', b: stats.theme ? stats.theme.b : '', base: n.base, move: n.aurora !== false && !calm() });
+  if (!live && window.vantaWall) window.vantaWall.hide();
+  document.body.classList.toggle('live', live);
+  $('.aurora').classList.toggle('off', live || !['aurora', 'nebula', 'silk'].includes(wall));
+  $('.aurora').classList.toggle('still', n.aurora === false || calm());
   $('#wall').style.backgroundImage = wall === 'image' && n.wallUrl ? `url("${n.wallUrl.replace(/["\\]/g, '')}")` : '';
   $('#dim').style.opacity = String((Number(n.dim) || 0) / 100);
   $('#search').hidden = n.search === false;
   tick();
-  $('#s-blocked').textContent = fmt(stats.blocked);
-  $('#s-upgraded').textContent = fmt(stats.upgraded);
-  $('#s-params').textContent = fmt(stats.paramsStripped);
-  $('#s-time').textContent = timeSaved(stats.blocked);
+  countUp($('#s-blocked'), stats.blocked, fmt);
+  countUp($('#s-upgraded'), stats.upgraded, fmt);
+  countUp($('#s-params'), stats.paramsStripped, fmt);
+  countUp($('#s-time'), stats.blocked, timeSaved);
+  counted = true;
 
+  drawSites(sites);
+}
+
+// ── shortcuts ──────────────────────────────────────────────
+let sitesKey = '';
+let sitesNow = [];
+const siteSort = window.vantaSortable ? window.vantaSortable($('#sites'), {
+  items: () => [...document.querySelectorAll('#sites .site.custom')],
+  axis: 'grid',
+  skip: '.rm, .ed',
+  calm: () => calm(),
+  onDrop: (el, to, from) => {
+    const [s] = sitesNow.splice(from, 1);
+    sitesNow.splice(to, 0, s);
+    sitesKey = JSON.stringify(sitesNow);
+    api.orderShortcuts(sitesNow.map((x) => x.id));
+  },
+  onEnd: () => { if (waiting) { const w = waiting; waiting = null; drawSites(w); } },
+}) : { active: false };
+let waiting = null; // changed elsewhere while you were dragging
+function drawSites(sites) {
+  if (siteSort.active) { waiting = sites; return; }
+  if (document.querySelector('#sites .gone')) { setTimeout(() => load(), 280); return; } // let a deleted tile leave first
+  const key = JSON.stringify(sites);
+  if (key === sitesKey) return; // nothing new: leave the tiles alone, so they don't flash
+  sitesKey = key; sitesNow = sites.slice();
+  closeTileMenu();
   const host = $('#sites');
   host.innerHTML = '';
   const hues = [262, 200, 330, 160, 30, 220, 290, 180];
   sites.forEach((s, i) => {
     const a = document.createElement('a');
     a.className = `site${s.custom ? ' custom' : ''}`;
+    a.style.setProperty('--i', i);
     a.href = s.url;
     a.title = s.custom ? `${s.title}\n${s.url}` : s.title;
     const name = s.custom ? s.title : s.host.replace(/^www\./, '').split('.')[0];
@@ -71,7 +143,7 @@ async function load() {
     if (s.host) {
       const img = new Image();
       img.src = `https://${s.host}/favicon.ico`;
-      img.onload = () => { if (img.naturalWidth > 1) { ico.style.background = '#1b1b25'; ico.replaceChildren(img); } };
+      img.onload = () => { if (img.naturalWidth > 1) { ico.style.background = ''; ico.classList.add('pic'); ico.replaceChildren(img); } };
     }
     ico.textContent = (name || '?').charAt(0).toUpperCase();
     const nm = document.createElement('div');
@@ -84,7 +156,7 @@ async function load() {
     rm.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       if (s.custom) api.removeShortcut(s.id); else api.hideTopSite(s.url);
-      a.remove();
+      goneTile(a);
     });
     a.append(ico, nm, rm);
     if (s.custom) {
@@ -102,10 +174,21 @@ async function load() {
     const add = document.createElement('button');
     add.className = 'site add';
     add.title = 'Add shortcut';
+    add.style.setProperty('--i', sites.length);
     add.innerHTML = '<div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div><div class="nm">Add shortcut</div>';
     add.addEventListener('click', () => openShortcutForm(null));
     host.appendChild(add);
   }
+}
+
+// A tile you delete shrinks away and the others move up.
+function goneTile(el) {
+  if (calm() || !el.animate) { el.remove(); return; }
+  const w = el.offsetWidth;
+  el.style.pointerEvents = 'none';
+  el.classList.add('gone');
+  el.animate([{ width: `${w}px`, opacity: 1, transform: 'none' }, { width: `${w}px`, opacity: 0, transform: 'scale(.6)', offset: 0.5 }, { width: '0px', paddingLeft: 0, paddingRight: 0, opacity: 0, transform: 'scale(.6)' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+  setTimeout(() => el.remove(), 260);
 }
 
 // ── right-click menu on a tile ─────────────────────────────
@@ -133,7 +216,7 @@ function openTileMenu(ev, s, name, tileEl) {
     ['Change URL…', 'url', () => editTile(s, name, 'url')],
     [s.custom ? 'Delete shortcut' : 'Remove from this page', 'trash', () => {
       if (s.custom) api.removeShortcut(s.id); else api.hideTopSite(s.url);
-      tileEl.remove();
+      goneTile(tileEl);
     }, true],
   ];
   const m = document.createElement('div');
@@ -250,7 +333,7 @@ function closeShortcutForm() {
   if (m) m.remove();
 }
 // ── Customize panel: wallpaper, darkening, theme and colors right on this page ──
-const CZ_WALLS = [['aurora', 'Aurora'], ['mesh', 'Mesh'], ['dusk', 'Dusk'], ['ocean', 'Ocean'], ['solid', 'Plain'], ['image', 'Your photo']];
+const CZ_WALLS = [['aurora', 'Aurora'], ['nebula', 'Nebula'], ['silk', 'Silk'], ['dusk', 'Dusk'], ['ocean', 'Ocean'], ['mesh', 'Mesh'], ['solid', 'Plain'], ['image', 'Your photo']];
 const CZ_DIM = [[0, 'Off'], [20, 'Light'], [40, 'Medium'], [60, 'Strong']];
 const CZ_SVG = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -282,7 +365,7 @@ async function renderCustomize() {
       <div class="cz-walls">${walls}</div>
       <button class="cz-upload">${czIcon('up')}${c.hasImage ? 'Choose a different photo' : 'Upload your own photo'}</button>
       ${czErr ? `<div class="cz-err">${czEsc(czErr)}</div>` : ''}
-      ${c.wallpaper === 'aurora' ? `<div class="cz-row">Animate the aurora<button class="cz-toggle${c.aurora ? ' on' : ''}" data-k="ntpAurora" data-v="${c.aurora ? '0' : '1'}" data-bool="1" aria-label="Animate the aurora"></button></div>` : ''}
+      ${!['solid', 'image'].includes(c.wallpaper) ? `<div class="cz-row">Animate the wallpaper<button class="cz-toggle${c.aurora ? ' on' : ''}" data-k="ntpAurora" data-v="${c.aurora ? '0' : '1'}" data-bool="1" aria-label="Animate the wallpaper"></button></div>` : ''}
       <div class="cz-label">Darken wallpaper</div>
       <div class="cz-seg">${dim}</div>
       <div class="cz-label">Theme</div>
@@ -333,6 +416,13 @@ if (api && api.custom) {
 }
 
 load();
+// Tiles lean a little toward the pointer.
+document.addEventListener('pointermove', (e) => {
+  const t = e.target.closest && e.target.closest('.site, #stats > div');
+  if (!t || calm()) return;
+  const r = t.getBoundingClientRect();
+  t.style.setProperty('--mx', `${e.clientX - r.left}px`); t.style.setProperty('--my', `${e.clientY - r.top}px`);
+}, { passive: true });
 if (api && api.onSettingsChanged) api.onSettingsChanged(() => { load().then(renderCustomize); });
 
 const TIPS = [

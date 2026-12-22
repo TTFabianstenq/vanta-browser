@@ -47,14 +47,15 @@ function makeBase(prefix) {
   fs.writeFileSync(path.join(work, 'vanta.json'), JSON.stringify({ settings: SETTINGS, bookmarks: [{ id: 'w1', url: 'https://work.example/', title: 'Work site' }] }));
   return base;
 }
+let lastExit = '';
 const runChild = (mode, base, extra = []) => new Promise((resolve) => {
   const res = path.join(os.tmpdir(), `vanta-data-res-${mode}-${process.pid}.json`);
   const p = spawn(process.execPath, [__filename, `--mode=${mode}`, `--base=${base}`, ...extra, res], { stdio: 'ignore' });
   const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 100000);
-  p.on('exit', () => { clearTimeout(t); let r = null; try { r = JSON.parse(fs.readFileSync(res, 'utf8')); fs.rmSync(res, { force: true }); } catch { /* none */ } resolve({ r, pid: p.pid }); });
+  p.on('exit', (code) => { lastExit = `exit code ${code}${fs.existsSync(`${res}.closed`) ? ', its window was closed by something outside the test' : ''}`; try { fs.rmSync(`${res}.closed`, { force: true }); } catch { /* none */ } clearTimeout(t); let r = null; try { r = JSON.parse(fs.readFileSync(res, 'utf8')); fs.rmSync(res, { force: true }); } catch { /* none */ } resolve({ r, pid: p.pid }); });
 });
 const merge = (mode, r) => {
-  if (!r) { ok(`${mode}: child ran`, false, 'no result'); return; }
+  if (!r) { ok(`${mode}: child ran`, false, `no result: ${lastExit}`); return; }
   for (const [k, v] of Object.entries(r.checks)) out.checks[`${mode}: ${k}`] = v;
   if (r.errs && r.errs.length) errs.push(...r.errs.map((e) => `${mode}: ${e}`));
   if (r.info) out.info[mode] = r.info;
@@ -105,6 +106,7 @@ if (!MODE) {
   // ── A child: one real Vanta process on the given data folder. ──
   const base = argOf('base');
   app.setPath('userData', base);
+  app.on('browser-window-created', (_e, w) => w.on('close', () => { try { fs.writeFileSync(`${OUT}.closed`, '1'); } catch { /* gone */ } }));
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   process.env.VANTA_TEST_HELLO = 'Verified'; // stands in for Windows Hello
   const asked = []; const answers = [];
