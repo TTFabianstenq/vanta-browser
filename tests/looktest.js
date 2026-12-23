@@ -1,4 +1,5 @@
 'use strict';
+process.env.VANTA_DATE = '2026-07-01T12:00:00'; // no Christmas looks in here
 // The look of Vanta: floating pages, the site's color, tab animations, sounds and live wallpapers, and that
 // each of them can be turned off. No sound is really played.
 // Run: node_modules\electron\dist\electron.exe tests\looktest.js <out.json>

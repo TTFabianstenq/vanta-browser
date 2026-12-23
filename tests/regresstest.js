@@ -1,4 +1,5 @@
 'use strict';
+process.env.VANTA_DATE = '2026-07-01T12:00:00'; // no Christmas looks in here
 // Bugs that were found and fixed once, and must stay fixed:
 //   vpnicon  - with the VPN on, site icons in the tab strip load through the VPN too (they showed your real address)
 //   bridge   - closing a tab while the SOCKS5 VPN is connecting isn't reported as a VPN problem

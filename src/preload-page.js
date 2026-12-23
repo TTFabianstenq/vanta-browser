@@ -6,6 +6,10 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 if (location.protocol === 'vanta:') {
+  if (window === window.top) vantaPage(); // never inside a frame
+} else webPage();
+
+function vantaPage() {
   const api = {
     stats: () => ipcRenderer.invoke('page:stats'),
     topSites: () => ipcRenderer.invoke('page:topSites'),
@@ -21,6 +25,13 @@ if (location.protocol === 'vanta:') {
     api.removeShortcut = (id) => ipcRenderer.invoke('page:shortcutRemove', String(id));
     api.orderShortcuts = (ids) => ipcRenderer.invoke('page:shortcutOrder', (Array.isArray(ids) ? ids : []).map(String));
     api.tileAction = (action, url) => ipcRenderer.send('page:tileAction', String(action), String(url));
+    api.widgets = {
+      get: () => ipcRenderer.invoke('page:widgets'),
+      act: (name, a) => ipcRenderer.invoke('page:widgetAct', String(name), a),
+      city: (name) => ipcRenderer.invoke('page:widgetCity', String(name)),
+      weather: () => ipcRenderer.invoke('page:widgetWeather'),
+      onChanged: (cb) => { ipcRenderer.on('widgets:changed', () => cb()); },
+    };
     api.custom = {
       get: () => ipcRenderer.invoke('page:customGet'),
       set: (key, value) => ipcRenderer.invoke('page:customSet', String(key), value),
@@ -49,11 +60,20 @@ if (location.protocol === 'vanta:') {
     api.passwords = (name, arg) => ipcRenderer.invoke('passwords:action', String(name), arg);
   }
   contextBridge.exposeInMainWorld('vanta', api);
-} else {
+}
+function webPage() {
   let cfg = null;
   try { cfg = ipcRenderer.sendSync('fp:config'); } catch { cfg = null; }
   if (cfg && cfg.enabled) {
-    try { contextBridge.executeInMainWorld({ func: farble, args: [cfg.seed, !!cfg.gpc] }); } catch { /* frame gone */ }
+    try { contextBridge.executeInMainWorld({ func: farble, args: [cfg.seed] }); } catch { /* frame gone */ }
+  }
+  // Tells the page itself about Global Privacy Control too, not just the server.
+  if (cfg && cfg.gpc) {
+    try { contextBridge.executeInMainWorld({ func: () => { if (!('globalPrivacyControl' in Navigator.prototype)) Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true, enumerable: true }); } }); } catch { /* frame gone */ }
+  }
+  if (cfg && cfg.hiding) {
+    try { if (cfg.hiding.css) webFrame.insertCSS(cfg.hiding.css, { cssOrigin: 'user' }); } catch { /* frame gone */ }
+    if (cfg.hiding.rules.length && globalThis.vantaProcedural) globalThis.vantaProcedural(cfg.hiding.rules);
   }
   // Ad-blocking scripts for this frame, run in the page's main world before any page script.
   if (cfg && Array.isArray(cfg.adScripts)) {
@@ -482,172 +502,66 @@ function setupPasswordManager() {
 }
 
 /*
- * "Farbling": instead of blocking fingerprinting APIs (which itself is identifying),
- * return values that are slightly, deterministically randomized per site + per session.
- * The same site sees a stable device during a session; different sites (and the same
- * site after a restart) see different devices, so fingerprints can't link you.
- * NOTE: serialized and run in the page's main world — must be self-contained.
+ * "Randomize fingerprints" (off unless you turn it on): tiny, steady noise in what a site can read back from
+ * drawn text and rendered sound, different for every site and every restart. It used to make up a graphics card
+ * and processor too, but a page could see those were lies, and called Vanta a bot.
+ * Only pictures with text in them get noise (that's what fingerprinting draws), so photo editors aren't touched.
+ * NOTE: serialized and run in the page's main world, so it must be self-contained.
  */
-function farble(seed, gpc) {
-
-  // ── deterministic PRNG / hash ─────────────────────────────
+function farble(seed) {
   const hash = (n) => {
     let h = (seed ^ Math.imul(n | 0, 0x9e3779b1)) >>> 0;
     h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
     h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
     return (h ^ (h >>> 16)) >>> 0;
   };
-  const pick = (n, arr) => arr[hash(n) % arr.length];
-
-  // ── make patched functions look native ─────────────────────
-  const nativeToString = Function.prototype.toString;
-  const disguised = new WeakMap();
-  const fnToString = function toString() {
-    if (disguised.has(this)) return disguised.get(this);
-    return nativeToString.call(this);
+  // A Proxy keeps the original's name, length and errors.
+  const realOf = new WeakMap();
+  const patch = (proto, name, run) => {
+    const d = proto && Object.getOwnPropertyDescriptor(proto, name);
+    if (!d || typeof d.value !== 'function') return;
+    const p = new Proxy(d.value, { apply: run });
+    realOf.set(p, d.value);
+    Object.defineProperty(proto, name, { ...d, value: p });
   };
-  disguised.set(fnToString, 'function toString() { [native code] }');
-  Function.prototype.toString = fnToString;
+  patch(Function.prototype, 'toString', (t, self, args) => Reflect.apply(t, realOf.get(self) || self, args));
 
-  const patch = (proto, name, make) => {
-    if (!proto) return;
-    const desc = Object.getOwnPropertyDescriptor(proto, name);
-    if (!desc || typeof desc.value !== 'function') return;
-    const orig = desc.value;
-    const wrapped = make(orig);
-    disguised.set(wrapped, `function ${name}() { [native code] }`);
-    Object.defineProperty(wrapped, 'name', { value: name });
-    Object.defineProperty(wrapped, 'length', { value: orig.length });
-    Object.defineProperty(proto, name, { ...desc, value: wrapped });
-  };
-  const patchGetter = (proto, name, value) => {
-    if (!proto) return;
-    const desc = Object.getOwnPropertyDescriptor(proto, name);
-    if (!desc || !desc.get) return;
-    const getter = function () { return value; };
-    disguised.set(getter, `function get ${name}() { [native code] }`);
-    Object.defineProperty(proto, name, { ...desc, get: getter });
-  };
-
-  // ── canvas: flip low bits of a sparse, seed-chosen set of pixels ───
-  const MAX_PIXELS = 4096 * 4096;
-  const noisePixels = (data, w, h) => {
-    if (w * h > MAX_PIXELS) return;
+  const MAX = 4096 * 4096;
+  const withText = new WeakSet(); // canvases that had text drawn on them
+  const noise = (data) => {
     for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3] === 0) continue;               // leave transparent pixels alone
+      if (data[i + 3] === 0) continue;
       const r = hash(i);
-      if ((r & 31) !== 0) continue;                  // ~3% of pixels
-      data[i + (r >>> 5) % 3] ^= 1;                  // flip LSB of R, G or B
+      if ((r & 31) === 0) data[i + (r >>> 5) % 3] ^= 1;
     }
   };
-  const getImageData2D = CanvasRenderingContext2D.prototype.getImageData;
-  const putImageData2D = CanvasRenderingContext2D.prototype.putImageData;
-  const farbledCopy = (canvas) => {
-    const w = canvas.width, h = canvas.height;
-    if (!w || !h || w * h > MAX_PIXELS) return null;
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(canvas, 0, 0);
-    const img = getImageData2D.call(ctx, 0, 0, w, h);
-    noisePixels(img.data, w, h);
-    putImageData2D.call(ctx, img, 0, 0);
-    return c;
-  };
-  patch(HTMLCanvasElement.prototype, 'toDataURL', (orig) => function (...a) {
-    try { const c = farbledCopy(this); if (c) return orig.apply(c, a); } catch { /* tainted etc */ }
-    return orig.apply(this, a);
-  });
-  patch(HTMLCanvasElement.prototype, 'toBlob', (orig) => function (...a) {
-    try { const c = farbledCopy(this); if (c) return orig.apply(c, a); } catch { /* ignore */ }
-    return orig.apply(this, a);
-  });
-  patch(CanvasRenderingContext2D.prototype, 'getImageData', (orig) => function (...a) {
-    const img = orig.apply(this, a);
-    try { noisePixels(img.data, img.width, img.height); } catch { /* ignore */ }
-    return img;
-  });
-  if (window.OffscreenCanvasRenderingContext2D) {
-    patch(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', (orig) => function (...a) {
-      const img = orig.apply(this, a);
-      try { noisePixels(img.data, img.width, img.height); } catch { /* ignore */ }
-      return img;
-    });
+  const C2D = CanvasRenderingContext2D.prototype;
+  const { getImageData, putImageData, drawImage } = C2D;
+  for (const P of [C2D, window.OffscreenCanvasRenderingContext2D && OffscreenCanvasRenderingContext2D.prototype]) {
+    for (const m of ['fillText', 'strokeText']) patch(P, m, (t, self, args) => { const r = Reflect.apply(t, self, args); withText.add(self.canvas); return r; });
+    patch(P, 'drawImage', (t, self, args) => { const r = Reflect.apply(t, self, args); if (args[0] && typeof args[0] === 'object' && withText.has(args[0])) withText.add(self.canvas); return r; });
+    patch(P, 'getImageData', (t, self, args) => { const img = Reflect.apply(t, self, args); if (withText.has(self.canvas) && img.width * img.height <= MAX) noise(img.data); return img; });
   }
-
-  // ── WebGL: hide the real GPU, noise readPixels ─────────────
-  const GPU = pick(7, [
-    'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)',
-    'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
-    'ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)',
-    'ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
-  ]);
-  const VENDOR = GPU.includes('NVIDIA') ? 'Google Inc. (NVIDIA)' : GPU.includes('AMD') ? 'Google Inc. (AMD)' : 'Google Inc. (Intel)';
-  for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
-    if (!G) continue;
-    patch(G.prototype, 'getParameter', (orig) => function (p) {
-      if (p === 0x9245) return VENDOR;   // UNMASKED_VENDOR_WEBGL
-      if (p === 0x9246) return GPU;      // UNMASKED_RENDERER_WEBGL
-      return orig.call(this, p);
-    });
-    patch(G.prototype, 'readPixels', (orig) => function (...a) {
-      const r = orig.apply(this, a);
-      const buf = a[6];
-      try { if (buf && buf.length && a[2] && a[3]) noisePixels(buf, a[2], a[3]); } catch { /* ignore */ }
-      return r;
-    });
-  }
-
-  // ── Web Audio: tiny deterministic noise on rendered samples ──
-  const audioDone = new WeakSet();
-  const noiseFloat = (arr) => {
-    for (let i = 0; i < arr.length; i += 1) {
-      if (arr[i] === 0) continue;
-      arr[i] += ((hash(i + 99991) & 0xffff) / 0xffff - 0.5) * 1e-7;
-    }
-  };
-  if (window.AudioBuffer) {
-    patch(AudioBuffer.prototype, 'getChannelData', (orig) => function (...a) {
-      const data = orig.apply(this, a);
-      if (!audioDone.has(data)) { audioDone.add(data); try { noiseFloat(data); } catch { /* ignore */ } }
-      return data;
-    });
-  }
-  if (window.AnalyserNode) {
-    for (const m of ['getFloatFrequencyData', 'getFloatTimeDomainData']) {
-      patch(AnalyserNode.prototype, m, (orig) => function (arr) {
-        const r = orig.call(this, arr);
-        try { noiseFloat(arr); } catch { /* ignore */ }
-        return r;
-      });
-    }
-  }
-
-  // ── hardware & device hints ────────────────────────────
-  const realCores = navigator.hardwareConcurrency || 4;
-  patchGetter(Navigator.prototype, 'hardwareConcurrency', Math.max(2, Math.min(realCores, pick(11, [2, 4, 4, 6, 8, 8]))));
-  if ('deviceMemory' in Navigator.prototype) patchGetter(Navigator.prototype, 'deviceMemory', 8);
-  if (window.WorkerNavigator) patchGetter(WorkerNavigator.prototype, 'hardwareConcurrency', 4);
-  if (gpc) patchGetter(Navigator.prototype, 'globalPrivacyControl', true);
-  if (gpc && !('globalPrivacyControl' in Navigator.prototype)) {
-    Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true, enumerable: true });
-  }
-
-  // ── fonts: jitter text metrics so font probing can't enumerate installed fonts precisely ──
-  patch(CanvasRenderingContext2D.prototype, 'measureText', (orig) => function (text) {
-    const m = orig.call(this, text);
-    const f = 1 + ((hash(String(this.font).length * 31 + 7) & 0xff) / 0xff - 0.5) * 0.0004;
+  const copy = (canvas) => {
+    if (!withText.has(canvas) || !canvas.width || !canvas.height || canvas.width * canvas.height > MAX) return canvas;
     try {
-      const w = m.width * f;
-      Object.defineProperty(m, 'width', { get: () => w });
-    } catch { /* ignore */ }
-    return m;
-  });
+      const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height;
+      const x = c.getContext('2d'); drawImage.call(x, canvas, 0, 0);
+      const img = getImageData.call(x, 0, 0, c.width, c.height); noise(img.data); putImageData.call(x, img, 0, 0);
+      return c;
+    } catch { return canvas; }
+  };
+  for (const m of ['toDataURL', 'toBlob']) patch(HTMLCanvasElement.prototype, m, (t, self, args) => Reflect.apply(t, realCanvas(self) ? copy(self) : self, args));
+  function realCanvas(x) { return x instanceof HTMLCanvasElement; }
 
-  // ── battery & connection details are high-entropy and rarely needed ──
-  if (Navigator.prototype.getBattery) {
-    patch(Navigator.prototype, 'getBattery', () => function () {
-      return Promise.resolve({ charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1, addEventListener() {}, removeEventListener() {}, onchargingchange: null, onlevelchange: null });
+  // Sound: only buffers rendered offline (that's how it's fingerprinted), never music or recordings.
+  const rendered = new WeakSet(); const done = new WeakSet();
+  if (window.OfflineAudioContext) {
+    patch(OfflineAudioContext.prototype, 'startRendering', (t, self, args) => { const p = Reflect.apply(t, self, args); p.then((b) => rendered.add(b), () => {}); return p; });
+    patch(AudioBuffer.prototype, 'getChannelData', (t, self, args) => {
+      const d = Reflect.apply(t, self, args);
+      if (rendered.has(self) && !done.has(d)) { done.add(d); for (let i = 0; i < d.length; i++) if (d[i] !== 0) d[i] += ((hash(i + 99991) & 0xffff) / 0xffff - 0.5) * 1e-7; }
+      return d;
     });
   }
 }

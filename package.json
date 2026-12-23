@@ -1,6 +1,6 @@
 {
   "name": "vanta",
-  "version": "0.11.2-beta",
+  "version": "0.14.0-beta",
   "description": "Vanta - a fast, private browser",
   "main": "src/main.js",
   "scripts": {

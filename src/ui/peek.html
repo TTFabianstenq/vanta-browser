@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+  <link rel="stylesheet" href="peek.css">
+</head>
+<body>
+  <div id="back"></div>
+  <div id="frame" hidden>
+    <div id="bar">
+      <button id="p-back" title="Back" hidden></button>
+      <span id="fav"></span>
+      <span id="txt"><b></b><small></small></span>
+      <span id="blocked" title="Ads and trackers blocked on this page" hidden></span>
+      <button id="p-reload" title="Reload"></button>
+      <button id="p-copy" title="Copy clean link"></button>
+      <button id="p-split" title="Put it next to this page"></button>
+      <button id="p-keep" title="Keep it as a tab"><span>Keep as tab</span></button>
+      <button id="p-close" title="Close (Esc)"></button>
+      <i id="load"></i>
+    </div>
+    <div id="hole"></div>
+  </div>
+  <script src="icons.js"></script>
+  <script src="peek.js"></script>
+</body>
+</html>

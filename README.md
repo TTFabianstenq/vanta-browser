@@ -33,6 +33,8 @@ Vanta has no accounts, no analytics and no telemetry. On its own it connects onl
 - the Secure DNS provider you chose in Settings (Quad9 by default);
 - the Chrome Web Store, if you install extensions from it (also to keep them updated);
 - Mullvad's "Am I Mullvad?" service (`am.i.mullvad.net`), only while the VPN panel is open, to show the IP address and location sites see. This goes through the VPN when it's on;
+- [SponsorBlock](https://sponsor.ajay.app) (`sponsor.ajay.app`), only if you turn on skipping sponsors or the like on YouTube: the first four characters of a hash of the video's ID, which thousands of videos share. Its data is licensed CC BY-NC-SA 4.0;
+- [Open-Meteo](https://open-meteo.com), only if you type a city in the weather widget: that name, then its place rounded to about 10 km;
 - your VPN servers, while the VPN panel is open, to measure their speed (a connection is opened and closed; nothing is sent).
 
 Everything else is a site you open.

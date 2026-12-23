@@ -8,22 +8,22 @@
   <style>
     :root { color-scheme: dark; }
     html, body { margin: 0; height: 100%; }
-    body { background: #0a0a0f; color: #e8e9ef; font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; display: grid; place-items: center; }
+    body { background: light-dark(#fafafb, #0a0a0f); color: light-dark(#1e202a, #e8e9ef); font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; display: grid; place-items: center; }
     .box { width: min(560px, 90vw); }
     .glyph { width: 56px; height: 56px; border-radius: 16px; background: linear-gradient(135deg, #8b6cff, #2ed3f0); display: grid; place-items: center; margin-bottom: 22px; box-shadow: 0 10px 40px #8b6cff44; font-size: 26px; }
     h1 { font-size: 26px; font-weight: 600; margin: 0 0 8px; letter-spacing: -.01em; }
-    p { color: #9a9cad; margin: 0 0 6px; }
-    code { color: #6f7182; font-size: 12px; }
-    .url { color: #cfd1dc; word-break: break-all; }
+    p { color: light-dark(#5c5f72, #9a9cad); margin: 0 0 6px; }
+    code { color: light-dark(#868898, #6f7182); font-size: 12px; }
+    .url { color: light-dark(#303241, #cfd1dc); word-break: break-all; }
     .row { display: flex; gap: 10px; margin-top: 24px; }
     button { font: inherit; border: 0; border-radius: 10px; padding: 9px 18px; background: #8b6cff; color: #fff; cursor: pointer; }
-    button.sec { background: #1d1d27; color: #e8e9ef; }
+    button.sec { background: light-dark(#f1f1f5, #1d1d27); color: light-dark(#1e202a, #e8e9ef); }
     button:hover { filter: brightness(1.1); }
-    button.ghost { background: transparent; color: #9a9cad; text-decoration: underline; text-underline-offset: 3px; padding: 9px 8px; }
-    body.danger { background: radial-gradient(1200px 600px at 50% -10%, #3a0d16 0%, #0a0a0f 60%); }
+    button.ghost { background: transparent; color: light-dark(#5c5f72, #9a9cad); text-decoration: underline; text-underline-offset: 3px; padding: 9px 8px; }
+    body.danger { background: radial-gradient(1200px 600px at 50% -10%, light-dark(#f9e6ea, #3a0d16) 0%, light-dark(#fafafb, #0a0a0f) 60%); }
     body.danger .glyph { background: linear-gradient(135deg, #ff4d5e, #ff8a3d); box-shadow: 0 10px 40px #ff4d5e55; }
     body.danger #back { background: #ff4d5e; }
-    body.danger .url { color: #ffb3ba; }
+    body.danger .url { color: light-dark(#c11525, #ffb3ba); }
   </style>
 </head>
 <body>

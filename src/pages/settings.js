@@ -50,6 +50,11 @@ const ago = (t) => {
   if (m < 1440) return `${Math.round(m / 60)} h ago`;
   return `${Math.round(m / 1440)} days ago`;
 };
+const listsStatus = () => {
+  const b = S.blocker;
+  if (!b.ready) return 'Not ready yet. Vanta is getting the lists.';
+  return `${b.rules ? `${b.rules.toLocaleString()} rules. ` : ''}${b.updatedAt ? `Last checked ${ago(b.updatedAt)}.` : 'Using the lists that came with Vanta.'}${b.error ? ` Some couldn’t be updated (${esc(b.error)}), so Vanta uses its saved copy.` : ''}`;
+};
 const listHtml = (items, render, emptyText) => (items.length
   ? `<div class="list">${items.map(render).join('')}</div>`
   : `<div class="empty">${emptyText}</div>`);
@@ -147,12 +152,14 @@ function sections() {
     {
       id: 'appearance', title: 'Appearance', icon: 'appearance', lead: 'Make Vanta yours. Every change shows up instantly.',
       groups: [
+        ...(S.season ? [{ title: S.season.name, rows: [custom('Christmas looks', `Wallpapers, themes and accent colors for the holidays, here until ${S.season.until}. After that your own look comes back by itself.`, () => (S.season.on ? '<button class="btn" data-action="seasonBack">Back to my old look</button>' : '<button class="btn primary" data-action="seasonOn">Dress up Vanta</button>'), { keywords: 'christmas xmas holiday winter santa season festive' })] }] : []),
         { title: 'Theme', rows: [
-          custom('Theme', 'The colors behind everything: tabs, toolbar, menus and Vanta’s own pages.', () => `<div class="theme-grid">${S.themes.map((t) => `
-              <button class="theme-card${s.themeBase === t.id ? ' on' : ''}" data-set="themeBase" data-value="${esc(t.id)}" aria-pressed="${s.themeBase === t.id}">
+          toggle('themeSync', 'Follow Windows', 'A light theme when Windows is light, a dark one when it’s dark. Pick one of each below.', 'light dark mode automatic system day night'),
+          custom('Theme', 'The colors behind everything: tabs, toolbar, menus and Vanta’s own pages.', () => [['Light', (t) => !t.season && t.light], ['Dark', (t) => !t.season && !t.light], ...(S.season ? [[`${S.season.name}, until ${S.season.until}`, (t) => t.season]] : [])].map(([kind, fits]) => `<div class="theme-kind">${kind}</div><div class="theme-grid">${S.themes.filter(fits).map((t) => ({ ...t, on: s.themeSync ? t.id === (t.light ? s.themeDay : s.themeNight) : t.id === s.themeBase })).map((t) => `
+              <button class="theme-card${t.on ? ' on' : ''}" data-set="themeBase" data-value="${esc(t.id)}" aria-pressed="${t.on}">
                 <span class="tc-prev" style="background:${esc(t.bg)}"><span class="tc-bar" style="background:${esc(t.bg3)};border-color:${esc(t.line)}"><i style="background:var(--grad)"></i></span><span class="tc-line" style="background:${esc(t.line)}"></span><span class="tc-line short" style="background:${esc(t.line)}"></span></span>
                 <span class="tc-name">${esc(t.name)}</span>
-              </button>`).join('')}</div>`, { block: true, keywords: 'theme dark black oled nord slate colors background' }),
+              </button>`).join('')}</div>`).join(''), { block: true, keywords: 'theme light white dark black oled nord slate paper sky blossom daylight colors background' }),
           custom('Accent color', 'Used for highlights, the active tab, switches and the shield.', () => {
             const sw = S.accents.map((a) => a.id === 'custom'
               ? `<button class="swatch${s.accent === 'custom' ? ' on' : ''}" data-set="accent" data-value="custom" title="Pick your own colors"><i style="background:conic-gradient(#ff4d4d,#ffd84d,#4dff88,#4dd2ff,#8b6cff,#ff4dd2,#ff4d4d)"></i>Custom</button>`
@@ -172,7 +179,7 @@ function sections() {
         ] },
         { title: 'Toolbar buttons', rows: [
           custom('Show in the toolbar', 'Hidden buttons still work from the ⋮ menu and their shortcuts.', () => {
-            const items = [['tbReload', 'Reload'], ['tbForward', 'Forward'], ['tbShields', 'Shields'], ['tbStar', 'Bookmark star'], ['tbExtensions', 'Extensions'], ['tbSplit', 'Split view'], ['tbSound', 'Sound manager'], ['tbVpn', 'VPN'], ['tbPalette', 'Command palette']];
+            const items = [['tbReload', 'Reload'], ['tbForward', 'Forward'], ['tbShields', 'Shields'], ['tbStar', 'Bookmark star'], ['tbExtensions', 'Extensions'], ['tbOverview', 'All tabs'], ['tbSplit', 'Split view'], ['tbSound', 'Sound manager'], ['tbBoost', 'Boost'], ['tbVpn', 'VPN'], ['tbPalette', 'Command palette']];
             return `<div class="chips">${items.map(([k, l]) => `<button class="chip${s[k] ? ' on' : ''}" data-toggle="${k}" aria-pressed="${!!s[k]}">${s[k] ? icon('check') : ''}${esc(l)}</button>`).join('')}</div>`;
           }, { block: true, keywords: 'toolbar buttons hide show reload forward star extensions split palette shields' }),
         ] },
@@ -204,16 +211,21 @@ function sections() {
           toggle('verticalTabs', 'Vertical tabs', 'Show tabs in a sidebar instead of across the top. Shortcut: Ctrl+Shift+S.', 'sidebar'),
           toggle('bookmarksBar', 'Show bookmarks bar', 'Shortcut: Ctrl+Shift+B.'),
         ] },
+        { title: 'Tabs and links', rows: [
+          toggle('tabPreviews', 'Tab previews', 'Point at a tab to see a small picture of its page. The pictures stay in memory only, and private tabs never get one.', 'hover card thumbnail preview'),
+          toggle('peek', 'Peek at links', 'Shift+click a link to look at it in a floating window. Esc closes it, or keep it as a tab.', 'peek glance link preview shift click popup'),
+        ] },
         { title: 'New tab page', rows: [
           custom('Wallpaper', '', () => {
-            const W = [['aurora', 'Aurora', 'Northern lights'], ['nebula', 'Nebula', 'Clouds in space'], ['silk', 'Silk', 'Ribbons of light'], ['dusk', 'Dusk', 'Sunset at sea'], ['ocean', 'Ocean', 'Under water'], ['mesh', 'Mesh', 'Your accent colors'], ['solid', 'Plain', 'Just the theme color']];
-            const cards = W.map(([id, name, note]) => `<button class="wall-card w-${id}${s.ntpWallpaper === id ? ' on' : ''}" data-set="ntpWallpaper" data-value="${id}"><span class="wc-prev"></span><span class="wc-name">${name}</span>${note ? `<span class="wc-note">${note}</span>` : ''}</button>`).join('');
+            const W = [...(S.season ? window.vantaWall.seasonal.map((w) => ({ ...w, note: `Until ${S.season.until}` })) : []), ...window.vantaWall.list].map((w) => [w.id, w.name, w.note ? w.note : w.a ? '' : w.id === 'solid' ? 'Any color' : 'Your theme colors']);
+            const cards = W.map(([id, name, note]) => `<button class="wall-card w-${id}${s.ntpWallpaper === id ? ' on' : ''}" data-set="ntpWallpaper" data-value="${id}"><span class="wc-prev" data-shot="${id}"></span><span class="wc-name">${name}</span>${note ? `<span class="wc-note">${note}</span>` : ''}</button>`).join('');
             const img = S.hasWallpaper
               ? `<div class="wall-card w-image${s.ntpWallpaper === 'image' ? ' on' : ''}"><button class="wc-use" data-set="ntpWallpaper" data-value="image"><span class="wc-prev">${icon('appearance')}</span><span class="wc-name">Your image</span></button>
                   <span class="wc-btns"><button class="btn small" data-action="uploadWallpaper">Change</button><button class="btn small" data-action="removeWallpaper">Remove</button></span></div>`
               : `<button class="wall-card upload" data-action="uploadWallpaper"><span class="wc-prev">${icon('plus')}</span><span class="wc-name">Upload image…</span><span class="wc-note">JPG, PNG, WebP, GIF</span></button>`;
             return `<div class="wall-grid">${cards}${img}</div>`;
           }, { block: true, keywords: 'wallpaper background image photo picture gradient aurora' }),
+          ...(S.settings.ntpWallpaper === 'image' ? [] : [custom('Wallpaper colors', 'Make this wallpaper your own. Every wallpaper remembers its colors.', () => `<div class="wc-side"><span class="wc-big" data-shot="${S.settings.ntpWallpaper}"></span>${window.vantaColors.html(S.settings.ntpWallpaper, S.settings.ntpWallColors[S.settings.ntpWallpaper], S.theme, S.themeBg)}</div>`, { block: true, keywords: 'wallpaper color hue brightness speed tint recolor' })]),
           seg('ntpDim', 'Darken wallpaper', 'Makes text easier to read on bright images.', [[0, 'Off'], [20, 'Light'], [40, 'Medium'], [60, 'Strong']]),
           custom('Your name', 'Shown in the greeting: “Good evening, Sam”. Leave empty for no name.',
             () => `<input class="text-in" data-text="ntpName" maxlength="30" placeholder="Your name" value="${esc(s.ntpName)}" spellcheck="false">`, { keywords: 'name greeting personal' }),
@@ -222,6 +234,10 @@ function sections() {
           toggle('ntpGreeting', 'Greeting', '“Good evening” before the date.'),
           toggle('ntpSearch', 'Search box', ''),
           toggle('ntpTopSites', 'Shortcuts', 'The shortcuts you add to the new tab page.', 'top sites shortcuts most visited'),
+          toggle('ntpWeather', 'Weather widget', 'For a city you type in. Vanta never works out where you are. From Open-Meteo.', 'forecast temperature'),
+          toggle('ntpTodo', 'To-do widget', '', 'tasks list'),
+          toggle('ntpFocus', 'Focus timer widget', 'Counts down while you work, then tells you to take a break.', 'pomodoro timer'),
+          toggle('ntpNotes', 'Notes widget', 'Kept on this PC only.', 'notepad'),
           toggle('ntpStats', 'Privacy stats', 'How many trackers Vanta has blocked for you.'),
           toggle('ntpTips', 'Tips', 'A keyboard tip under the stats.'),
           toggle('ntpAurora', 'Animate the wallpaper', 'Turn off to keep it still.', 'animation motion aurora live'),
@@ -234,7 +250,19 @@ function sections() {
           custom('Reset look', 'Put theme, colors, font, layout, toolbar, new tab page and custom CSS back to how Vanta came. Nothing else changes.',
             () => '<button class="btn" data-action="resetLook">Reset look</button>', { keywords: 'reset default appearance' }),
         ] },
+        { title: 'YouTube', rows: [
+          toggle('ytTools', 'YouTube tools', 'A Vanta button in the player: any speed, louder sound, loop, save a picture. The ad blocker works without it.', 'youtube speed volume loop'),
+          toggle('ytSkipSponsor', 'Skip sponsors in videos', `Jumps over the ads YouTubers read out themselves. Viewers mark them on SponsorBlock, a separate free service: Vanta sends it a scrambled piece of the video’s ID that thousands of videos share, so it can’t tell which one you’re watching.${S.stats && S.stats.skipped ? ` Skipped so far: ${S.stats.skipped < 90 ? `${S.stats.skipped} seconds` : `${Math.round(S.stats.skipped / 60)} minutes`}.` : ''}`, 'sponsorblock sponsor skip'),
+          toggle('ytSkipSelfpromo', 'Skip self-promotion', 'Merch, their other channels and so on. Uses SponsorBlock too.', 'sponsorblock merch'),
+          toggle('ytSkipInteraction', 'Skip “like and subscribe”', 'Uses SponsorBlock too.', 'sponsorblock reminder'),
+          toggle('ytSkipIntro', 'Skip intros', 'Uses SponsorBlock too.', 'sponsorblock'),
+          toggle('ytSkipOutro', 'Skip end cards', 'Uses SponsorBlock too.', 'sponsorblock credits'),
+          toggle('ytHideShorts', 'Hide Shorts', '', 'youtube shorts'),
+          toggle('ytHideRecs', 'Hide suggested videos', 'No homepage feed, no list beside the video.', 'youtube recommendations'),
+          seg('ytSpeed', 'Usual speed', 'Every video starts at this speed.', [[1, '1×'], [1.25, '1.25×'], [1.5, '1.5×'], [1.75, '1.75×'], [2, '2×']]),
+        ] },
         { title: 'Websites', rows: [
+          custom('Your boosts', 'Sites you gave your own colors, font or size. Make one with the wand in the address bar, or Alt+B.', () => listHtml(S.boosts, (h) => `<div class="item"><span><b>${esc(h.host)}</b>${h.on ? '' : ' (off)'}</span><button class="x" title="Remove this boost" data-action="boostRemove" data-arg="${esc(h.host)}">${icon('x')}</button></div>`, 'Nothing yet.'), { block: true, keywords: 'boost restyle color dark font site theme' }),
           toggle('forceDark', 'Dark mode for every website', 'Chromium turns light pages dark automatically. Needs a restart.', 'night theme invert'),
         ] },
       ],
@@ -253,20 +281,25 @@ function sections() {
             S.dnsProviders.map((p) => [p.id, p.name])),
         ] },
         { title: 'Shields', rows: [
-          toggle('adblock', 'Block ads and trackers', 'EasyList, EasyPrivacy and uBlock Origin\'s lists through Ghostery\'s engine, including hiding empty ad boxes.', 'adblock ublock'),
+          toggle('adblock', 'Block ads and trackers', 'Ads, trackers and empty ad boxes, on the page and inside embedded players. Pick the lists under “Ad blocker lists” below.', 'adblock ublock'),
           toggle('youtubeShield', 'YouTube ad shield', 'Removes ads from YouTube videos before the player sees them, skips any that slip through, and removes the "ad blockers are not allowed" pop-up.', 'youtube yt ads skip anti adblock detection'),
-          toggle('annoyances', 'Block annoyances and cookie banners', 'Adds uBlock Origin\'s annoyance lists: cookie consent pop-ups, newsletter nags, "open in app" banners, chat bubbles.', 'cookie consent gdpr popups'),
-          custom('Filter lists', (!S.blocker.ready ? 'Downloading…'
-            : S.blocker.source === 'built-in' || !S.blocker.updatedAt ? 'Using the lists built into Vanta while it gets the latest ones.'
-              : `Loaded · updated ${ago(S.blocker.updatedAt)}. Vanta refreshes them every day.`)
-            + (S.blocker.error ? ` Last update didn’t work (${S.blocker.error}), so Vanta keeps blocking with the lists it has and tries again soon.` : ''),
-            () => '<button class="btn" data-action="updateFilters">Update now</button>', { keywords: 'easylist adblock update' }),
+          toggle('annoyances', 'Block annoyances and cookie banners', 'Cookie pop-ups, newsletter nags, “open in app” banners and chat bubbles.', 'cookie consent gdpr popups'),
+          toggle('blockPopups', 'Block pop-up ads', 'Stops ad windows and tabs that sites open when you click something. Sign-in windows still work.', 'popup popunder window'),
           toggle('uncloakTrackers', 'Block disguised trackers', 'Some sites hide a tracking company behind one of their own addresses (like metrics.shop.com). Vanta looks up where those addresses really lead, using your secure DNS, and blocks the trackers.', 'cname cloaking uncloak first party'),
-          toggle('fingerprint', 'Randomize fingerprints', 'Each site sees a different, stable fake device (canvas, WebGL, audio, CPU). Resets every restart.', 'farbling canvas webgl'),
+          toggle('fingerprint', 'Randomize fingerprints', 'Adds tiny noise to what sites can read from drawn text and sound, different for every site. Off by default, because some sites then think you’re a bot. Known fingerprinting scripts are blocked either way.', 'farbling canvas webgl bot suspicious'),
           toggle('block3pCookies', 'Block third-party cookies', 'Stops embedded trackers from following you across sites.', 'cookies'),
           toggle('httpsOnly', 'HTTPS-Only mode', 'Always use an encrypted connection; warns you before falling back to HTTP.', 'ssl secure'),
           toggle('stripParams', 'Remove tracking parameters', 'Strips utm_, fbclid, gclid and similar from links you open.', 'utm fbclid'),
           toggle('gpc', 'Send Global Privacy Control', 'Tells sites not to sell or share your data (legally binding in some places).', 'dnt do not track'),
+        ] },
+        { title: 'Ad blocker lists', rows: [
+          custom('Status', listsStatus(), () => `<button class="btn" data-action="updateFilters"${S.blocker.busy ? ' disabled' : ''}>${S.blocker.busy ? 'Updating…' : 'Update now'}</button>`, { keywords: 'filter lists easylist adblock update rules' }),
+          custom('Lists', 'Lists for your Windows languages are on by themselves. Turn on others if you visit sites in those languages.', () => [['ads', 'Ads'], ['trackers', 'Trackers'], ['annoy', 'Annoyances'], ['region', 'Languages']].map(([g, name]) => `<div class="fl-kind">${name}</div><div class="fl-chips">${S.filterLists.filter((l) => l.group === g).map((l) => `<button class="fl-chip${l.on ? ' on' : ''}" aria-pressed="${l.on}" data-action="filterToggle" data-arg="${esc(JSON.stringify({ id: l.id, on: !l.on }))}">${icon(l.on ? 'check' : 'plus')}${esc(l.name)}</button>`).join('')}</div>`).join(''), { block: true, keywords: 'filter lists easylist easyprivacy ublock adguard language region german french spanish cookie' }),
+          custom('Add a list', 'Paste the link of any ad block list (uBlock or Adblock Plus format).', () => `<div class="fl-add"><input class="text-in" id="fl-url" placeholder="https://…" spellcheck="false" autocomplete="off"><button class="btn" id="fl-add">Add</button></div>
+              ${S.filters.custom.length ? `<div class="list">${S.filters.custom.map((c) => `<div class="item"><span title="${esc(c.url)}">${esc(c.name)}</span><button class="x" title="Remove this list" data-action="filterRemove" data-arg="${esc(JSON.stringify(c.id))}">${icon('x')}</button></div>`).join('')}</div>` : ''}`, { block: true, keywords: 'custom filter list url add subscribe' }),
+          custom('Things you hid', 'Hidden with “Block element…” (right-click a page, or use the shield).', () => listHtml(S.hiddenParts, (h) => `<div class="item"><span><b>${esc(h.host)}</b> <code>${esc(h.sel.length > 70 ? h.sel.slice(0, 70) + '…' : h.sel)}</code></span><button class="x" title="Show it again" data-action="unhidePart" data-arg="${esc(JSON.stringify(h))}">${icon('x')}</button></div>`, 'Nothing yet.'), { block: true, keywords: 'element picker zapper hide block cosmetic' }),
+          custom('My own rules', 'For power users: one rule per line, like <code>||ads.example.com^</code> or <code>example.com##.banner</code>.', () => `<textarea class="css-in mono" id="fl-mine" spellcheck="false" placeholder="||ads.example.com^">${esc(S.filters.mine)}</textarea>
+              <div class="btns"><button class="btn primary" id="fl-save">Save rules</button></div>`, { block: true, keywords: 'custom rules filters my own ublock syntax' }),
         ] },
         { title: 'Safety', rows: [
           toggle('safeBrowsing', 'Warn about dangerous sites', 'Blocks known malware and scam (phishing) sites and downloads from them, using public lists (URLhaus, Phishing Army) that Vanta downloads and checks on your PC. The sites you visit aren’t sent anywhere.', 'safe browsing phishing malware scam'),
@@ -464,7 +497,7 @@ function sections() {
             ['Command palette', 'Ctrl K'], ['Settings', 'Ctrl ,'], ['New tab', 'Ctrl T'], ['New private tab', 'Ctrl Shift N'],
             ['Close tab', 'Ctrl W'], ['Reopen closed tab', 'Ctrl Shift T'], ['Next / previous tab', 'Ctrl Tab'], ['Go to tab 1–9', 'Ctrl 1…9'],
             ['Focus address bar', 'Ctrl L'], ['Find in page', 'Ctrl F'], ['Bookmark page', 'Ctrl D'], ['Bookmarks bar', 'Ctrl Shift B'],
-            ['Split view', 'Ctrl \\'], ['Vertical tabs', 'Ctrl Shift S'], ['Focus mode', 'Ctrl Shift F'], ['Copy clean link', 'Ctrl Shift C'],
+            ['All tabs', 'Ctrl Shift A'], ['Put tab in a group', 'Ctrl Shift G'], ['Peek at a link', 'Shift click'], ['Split view', 'Ctrl \\'], ['Vertical tabs', 'Ctrl Shift S'], ['Focus mode', 'Ctrl Shift F'], ['Copy clean link', 'Ctrl Shift C'],
             ['Zoom in / out / reset', 'Ctrl + − 0'], ['Back / forward', 'Alt ← →'], ['Reload / hard reload', 'Ctrl R / Ctrl Shift R'], ['Developer tools', 'F12'], ['Switch workspace 1–9', 'Ctrl Shift 1…9'],
           ].map(([a, k]) => `<tr><td>${esc(a)}</td><td>${k.split(' ').map((x) => (x === '/' ? ' / ' : `<kbd>${esc(x)}</kbd>`)).join('')}</td></tr>`).join('')}</table>`, { block: true, keywords: 'hotkeys keys' }),
         ] },
@@ -698,6 +731,7 @@ function render() {
   applySearch();
   main.scrollTop = keepScroll;
   spy();
+  paintWalls();
 }
 
 function applySearch() {
@@ -737,6 +771,11 @@ function toast(msg) {
 }
 
 async function refresh() { S = await api.get(); render(); }
+const paintWalls = (all) => window.vantaColors.paint(main, { all: all || S.settings.ntpWallColors, theme: S.theme, base: S.themeBg, light: S.themeLight });
+if (api) window.vantaColors.bind(main, {
+  onLive: (id, c) => paintWalls({ ...S.settings.ntpWallColors, [id]: c }),
+  onSave: async (id, colors) => { await api.action('wallColors', { id, colors }); await refresh(); },
+});
 
 // ── Import wizard (state lives here so re-renders keep your choices) ──
 const IMP = { sources: null, sel: '', preview: null, loading: false, bookmarks: true, history: true, busy: false, result: null };
@@ -860,6 +899,14 @@ main.addEventListener('click', async (e) => {
   if (e.target.id === 'css-save') { await set('customCss', document.getElementById('custom-css').value); toast('Custom CSS applied'); return; }
   if (e.target.id === 'show-license') { const l = document.getElementById('license-text'); l.hidden = !l.hidden; e.target.textContent = l.hidden ? 'View license' : 'Hide license'; return; }
   if (e.target.id === 'css-clear') { await set('customCss', ''); toast('Custom CSS cleared'); return; }
+  if (e.target.id === 'fl-add') {
+    e.target.disabled = true; e.target.textContent = 'Checking…';
+    const r = await api.action('filterAdd', document.getElementById('fl-url').value);
+    toast(r && r.ok ? 'List added' : (r && r.error) || 'Couldn’t add that list');
+    if (r && r.ok) await refresh(); else { e.target.disabled = false; e.target.textContent = 'Add'; }
+    return;
+  }
+  if (e.target.id === 'fl-save') { await api.action('filterMine', document.getElementById('fl-mine').value); toast('Rules saved'); await refresh(); return; }
   const act = e.target.closest('[data-action]');
   if (act) {
     const name = act.dataset.action;

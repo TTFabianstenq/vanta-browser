@@ -17,6 +17,7 @@ $('#b-forward').innerHTML = icon('forward');
 $('#b-reload').innerHTML = icon('reload');
 $('#b-split').innerHTML = icon('split');
 $('#b-vpn').innerHTML = icon('vpn');
+$('#b-tabs').innerHTML = icon('grid');
 $('#b-sound').insertAdjacentHTML('beforeend', icon('sound'));
 $('#b-palette').innerHTML = icon('command');
 $('#b-ext').innerHTML = icon('puzzle');
@@ -24,6 +25,9 @@ $('#b-menu').innerHTML = icon('menu');
 $('#b-sidebar').innerHTML = icon('sidebar');
 $('#b-downloads').insertAdjacentHTML('beforeend', icon('download'));
 $('#star').innerHTML = icon('star');
+$('#boost').innerHTML = icon('wand');
+$('#boost').onclick = () => send('ui:openBoost', rectOf($('#boost')));
+window.vanta.on('ui:sound', (name) => { const s = state && state.settings; if (s && s.sounds && !s.dnd && !(state.mixer && state.mixer.muteAll)) Sound.play(String(name), s.soundVolume); });
 $('#focus-exit').innerHTML = icon('focus');
 
 const cmd = (c, a) => send('ui:command', c, a);
@@ -33,6 +37,7 @@ $('#b-back').onclick = () => cmd('back');
 $('#b-forward').onclick = () => cmd('forward');
 $('#b-reload').onclick = () => cmd(state && state.active && state.active.loading ? 'stop' : 'reload');
 $('#b-split').onclick = () => cmd('split');
+$('#b-tabs').onclick = () => cmd('overview');
 $('#b-vpn').onclick = () => send('ui:vpnMenu', rectOf($('#b-vpn')));
 $('#b-sound').onclick = () => send('ui:mixer', rectOf($('#b-sound')));
 window.vanta.on('ui:openMixer', () => send('ui:mixer', rectOf($('#b-sound'))));
@@ -67,8 +72,11 @@ $('#shields').onclick = () => {
 function makeTab(id) {
   const el = document.createElement('div');
   el.className = 'tab';
-  el.innerHTML = `<span class="fav"></span><span class="title"></span><span class="badges"></span><button class="close" title="Close (Ctrl+W)">${icon('x')}</button>`;
+  el.innerHTML = `<span class="fav"></span><span class="title"></span><span class="badges"></span><button class="close" title="Close (Ctrl+W)">${icon('x')}</button><i class="g-line"></i>`;
+  el.addEventListener('mouseenter', () => hoverTab(id, el));
+  el.addEventListener('mouseleave', () => unhoverTab());
   el.addEventListener('mousedown', (e) => {
+    unhoverTab(true);
     if (e.button === 0 && !e.target.closest('.close, [data-mute]')) send('ui:activate', id);
   });
   el.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); send('ui:close', id); } });
@@ -78,24 +86,124 @@ function makeTab(id) {
   el._k = {};
   return el;
 }
+// Point at a tab for a moment: a card with its title and a small picture. Once one is up, the next comes at once.
+let hoverTimer = 0; let hoverUp = false; let hoverOff = 0;
+function hoverTab(id, el) {
+  clearTimeout(hoverTimer); clearTimeout(hoverOff);
+  if (!state || !state.settings.tabPreviews) return;
+  hoverTimer = setTimeout(() => {
+    if (tabSort.active || !el.isConnected || !el.matches(':hover')) return;
+    hoverUp = true;
+    send('ui:tabHover', id, rectOf(el), document.body.classList.contains('vertical'));
+  }, hoverUp ? 70 : 480);
+}
+function unhoverTab(now) {
+  clearTimeout(hoverTimer); clearTimeout(hoverOff);
+  if (!hoverUp) return;
+  hoverOff = setTimeout(() => { hoverUp = false; send('ui:tabLeave'); }, now ? 0 : 90);
+}
+window.addEventListener('blur', () => unhoverTab(true));
+
+// ── tab groups: a colored label in front of the group's tabs. Click folds them away. ──
+const chipEls = new Map(); // group id → label
+const groupOf = (id) => (state.groups || []).find((g) => g.id === id) || null;
+let naming = null; // the group whose name you're typing
+function makeChip(id) {
+  const el = document.createElement('div');
+  el.className = 'g-chip';
+  el.innerHTML = '<span class="g-name"></span><span class="g-n"></span>';
+  el.addEventListener('click', (e) => { if (!e.target.closest('input')) send('ui:foldGroup', id); });
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); send('ui:groupMenu', id); });
+  el._k = {};
+  return el;
+}
+function paintChips() {
+  for (const [id, el] of chipEls) {
+    const g = groupOf(id);
+    if (!g) continue;
+    const n = state.tabs.filter((t) => t.group === id).length;
+    el.style.setProperty('--gc', g.color);
+    el.classList.toggle('folded-up', g.collapsed);
+    el.classList.toggle('has-active', state.tabs.some((t) => t.group === id && t.id === state.activeId));
+    el.classList.toggle('nameless', !g.name);
+    setIf(el, 'name', g.name, (v) => { el.querySelector('.g-name').textContent = v; });
+    setIf(el, 'n', g.collapsed ? n : 0, (v) => { el.querySelector('.g-n').textContent = v || ''; });
+    el.title = `${g.name || 'Group'}: ${n} tab${n === 1 ? '' : 's'}. Click to ${g.collapsed ? 'unfold' : 'fold'}, right-click for more`;
+  }
+}
+window.vanta.on('ui:nameGroup', (id) => { naming = id; nameGroup(); });
+function nameGroup() {
+  const el = naming && chipEls.get(naming);
+  if (!el || el.querySelector('input')) return;
+  const id = naming; naming = null;
+  const g = groupOf(id);
+  const input = document.createElement('input');
+  input.value = g ? g.name : ''; input.maxLength = 30; input.placeholder = 'Name'; input.spellcheck = false;
+  el.classList.add('naming'); el.append(input);
+  let over = false;
+  const done = (save) => {
+    if (over) return;
+    over = true; // taking the box away blurs it, which would come back here
+    const v = input.value; input.remove(); el.classList.remove('naming');
+    if (save) send('ui:nameGroup', id, v);
+  };
+  input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
+  input.addEventListener('blur', () => done(true));
+  input.focus(); input.select();
+}
+// The strip in order: tabs, with each group's label in front of its first tab.
+function strip() {
+  const list = []; let last = null;
+  for (const t of state.tabs) {
+    if (t.group && t.group !== last && groupOf(t.group)) list.push({ chip: t.group });
+    list.push({ tab: t });
+    last = t.group;
+  }
+  return list;
+}
+const elOf = (x) => (x.chip ? chipEls.get(x.chip) : tabEls.get(x.tab.id));
+
 // Drag tabs into another order. Pinned tabs stay together at the front.
 const still = () => !!(state && state.settings.motion === false);
 const tabSort = vantaSortable(tabsEl, {
-  items: () => state.tabs.map((t) => tabEls.get(t.id)).filter(Boolean),
+  items: () => strip().map(elOf).filter(Boolean),
+  // A group moves as one by its label; a folded one is always one piece.
+  units: (el) => {
+    const whole = [...chipEls.values()].includes(el);
+    const list = [];
+    for (const x of strip()) {
+      const g = x.tab && groupOf(x.tab.group);
+      if (g && (whole || g.collapsed)) list[list.length - 1].push(elOf(x)); else list.push([elOf(x)]);
+    }
+    return list;
+  },
   axis: () => (document.body.classList.contains('vertical') ? 'y' : 'x'),
-  skip: '.close, [data-mute]',
+  skip: '.close, [data-mute], input',
   scroller: () => (document.body.classList.contains('vertical') ? $('#vtabs-host') : tabsEl),
   calm: still,
   range: (i) => {
     const pins = state.tabs.filter((t) => t.pinned).length;
-    return i < pins ? [0, pins - 1] : [pins, state.tabs.length - 1];
+    return i < pins ? [0, pins - 1] : [pins, Infinity];
   },
-  onDrop: (el, to) => {
-    const id = [...tabEls].find(([, x]) => x === el)[0];
-    const t = state.tabs.find((x) => x.id === id);
-    state.tabs = state.tabs.filter((x) => x !== t);
-    state.tabs.splice(to, 0, t);
-    send('ui:moveTab', id, to);
+  onDrop: (el, _to, _from, units) => {
+    const tabOf = (x) => { const f = [...tabEls].find(([, y]) => y === x); return f && state.tabs.find((t) => t.id === f[0]); };
+    const chipOf = (x) => { const f = [...chipEls].find(([, y]) => y === x); return f ? f[0] : null; };
+    const order = units.flat().map(tabOf).filter(Boolean);
+    const gid = chipOf(el);
+    if (gid) {
+      state.tabs = order;
+      send('ui:moveGroup', gid, order.findIndex((t) => t.group === gid));
+      return;
+    }
+    // Between a group's label and its tabs, or between two of them, it joins. At the end it only stays if it was in already.
+    const t = tabOf(el);
+    const at = units.findIndex((u) => u.includes(el));
+    const left = at > 0 ? units[at - 1].at(-1) : null, right = at + 1 < units.length ? units[at + 1][0] : null;
+    const l = left ? chipOf(left) || (tabOf(left) || {}).group : null, r = right ? (tabOf(right) || {}).group : null;
+    const open = l && groupOf(l) && !groupOf(l).collapsed;
+    t.group = open && (l === r || l === t.group) ? l : null;
+    state.tabs = order;
+    send('ui:moveTab', t.id, order.indexOf(t), t.group);
   },
   onEnd: () => { renderTabs(); },
 });
@@ -110,11 +218,14 @@ function renderTabs() {
   const ids = new Set(state.tabs.map((t) => t.id));
   const gone = [...tabEls.keys()].filter((id) => !ids.has(id));
   const fresh = state.tabs.filter((t) => !tabEls.has(t.id));
+  const list = strip();
+  const chips = new Set(list.filter((x) => x.chip).map((x) => x.chip));
+  if (gone.length || fresh.length) unhoverTab(true);
   if (tabSort.active) { if (!gone.length && !fresh.length) return paintTabs(); tabSort.cancel(); tabSort.cancel(); return; } // onEnd draws them
   // One tab opened or closed slides in or out. A whole new set (start, another workspace) is just there.
   const move = tabsDrawn && state.settings.motion !== false && gone.length + fresh.length <= 2 && gone.length < tabEls.size;
   // Tabs that change places without being dragged (pinned, moved by a shortcut) glide there.
-  const was = move && !gone.length && !fresh.length ? new Map([...tabEls].map(([id, el]) => [id, el.getBoundingClientRect()])) : null;
+  const was = move && !gone.length && !fresh.length ? new Map([...tabEls, ...chipEls].map(([id, el]) => [id, el.getBoundingClientRect()])) : null;
   let moved = false;
   tabsDrawn = true;
   for (const id of gone) {
@@ -122,12 +233,13 @@ function renderTabs() {
     tabEls.delete(id);
     if (move) leaveTab(el); else el.remove();
   }
+  for (const [id, el] of [...chipEls]) if (!chips.has(id)) { chipEls.delete(id); if (move) leaveTab(el); else el.remove(); }
   if (!move) tabsEl.querySelectorAll('.leaving').forEach((x) => x.remove());
   let at = tabsEl.firstElementChild; // where the next tab belongs; tabs sliding out don't count
-  state.tabs.forEach((t) => {
-    let el = tabEls.get(t.id);
+  list.forEach((x) => {
+    let el = elOf(x);
     if (!el) {
-      el = makeTab(t.id); tabEls.set(t.id, el);
+      if (x.chip) { el = makeChip(x.chip); chipEls.set(x.chip, el); } else { el = makeTab(x.tab.id); tabEls.set(x.tab.id, el); }
       if (move) { el.classList.add('entering'); el.addEventListener('animationend', () => el.classList.remove('entering'), { once: true }); }
     }
     while (at && at.classList.contains('leaving')) at = at.nextElementSibling;
@@ -135,25 +247,31 @@ function renderTabs() {
   });
   paintTabs();
   if (was && moved) glide(was);
+  if (naming) nameGroup();
   const active = tabEls.get(state.activeId);
   if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   requestAnimationFrame(placeGlow);
 }
 function glide(was) {
-  for (const [id, el] of tabEls) {
+  for (const [id, el] of [...tabEls, ...chipEls]) {
     const a = was.get(id), b = el.getBoundingClientRect();
     if (a && (Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) > 1)) el.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .85, .25, 1)' });
   }
 }
 // Everything about the tabs but their order.
 function paintTabs() {
+  paintChips();
   state.tabs.forEach((t) => {
     const el = tabEls.get(t.id);
+    const g = groupOf(t.group);
+    el.classList.toggle('grouped', !!g);
+    el.classList.toggle('folded', !!g && g.collapsed);
+    if (g) el.style.setProperty('--gc', g.color); else el.style.removeProperty('--gc');
     el.classList.toggle('active', t.id === state.activeId);
     el.classList.toggle('private', t.private);
     el.classList.toggle('pinned', t.pinned);
     el.classList.toggle('sleeping', t.sleeping);
-    el.title = `${t.title}${t.sleeping ? ' (sleeping)' : ''}`;
+    if (state.settings.tabPreviews) el.removeAttribute('title'); else el.title = `${t.title}${t.sleeping ? ' (sleeping)' : ''}`;
     setIf(el, 'title', t.title, (v) => { el.querySelector('.title').textContent = v; });
     const favKey = t.loading && !t.sleeping ? 'loading' : t.private ? 'private' : t.favicon || (t.url.startsWith('vanta:') ? 'vanta' : 'globe');
     setIf(el, 'fav', favKey, (v) => {
@@ -429,13 +547,14 @@ let was = null; // what the last state looked like, to notice what changed
 function react(s) {
   const a = s.active || {};
   const now = {
-    ids: s.tabs.map((t) => t.id), ws: s.workspace && s.workspace.id, url: a.rawUrl, star: !!a.bookmarked, blocked: a.blocked || 0,
+    ids: s.tabs.map((t) => t.id), ws: s.workspace && s.workspace.id, url: a.rawUrl, star: !!a.bookmarked, boosted: !!a.boosted, blocked: a.blocked || 0,
     vpn: s.vpn && s.vpn.state, dl: Object.fromEntries(s.downloads.map((d) => [d.id, d.state])), sounds: s.settings.sounds, vol: s.settings.soundVolume, id: s.activeId,
   };
   const b = was; was = now;
   if (!b) return;
   const samePage = b.id === now.id && b.url === now.url;
   if (samePage && now.star && !b.star) pulse($('#star'), 'burst');
+  if (samePage && now.boosted && !b.boosted) pulse($('#boost'), 'burst');
   if (samePage && now.blocked > b.blocked) pulse($('#shields'), 'bump');
   let play = '';
   if (now.sounds && (!b.sounds || b.vol !== now.vol)) { Sound.play('bookmark', now.vol); return; } // so you hear what you picked
@@ -515,6 +634,8 @@ function render() {
 
   $('#star').classList.toggle('on', !!a.bookmarked);
   $('#star').hidden = !web;
+  $('#boost').hidden = !a.boostable;
+  $('#boost').classList.toggle('on', !!a.boosted);
   // Profile button: once there's more than one profile, or you've given yours a picture.
   const pf = s.profile || { count: 1 };
   const pb = $('#b-profile');

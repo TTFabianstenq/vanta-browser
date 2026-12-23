@@ -1,0 +1,23 @@
+/* Copyright (c) 2026 The Vanta Authors. SPDX-License-Identifier: MIT */
+/* Wallpaper color controls (wallcolors.js), for the new tab page and Settings. */
+[data-shot].shot { background-size: cover !important; background-position: center !important; animation: shotIn .3s ease-out; }
+@keyframes shotIn { from { opacity: .35; } }
+.wcol { display: flex; flex-direction: column; gap: 12px; padding: 13px; border-radius: 14px; background: light-dark(#f3f3f7, #0d0d13); border: 1px solid light-dark(#1b1d370d, #ffffff10); color: light-dark(#282a37, #d9dbe6); font-size: 12.5px; }
+.wc-presets { display: flex; justify-content: space-between; gap: 6px; }
+.wc-pre { flex: 1; max-width: 34px; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 2px solid light-dark(#fff, #0d0d13); outline: 1.5px solid light-dark(#1b1d3722, #ffffff26); cursor: pointer; transition: transform .16s cubic-bezier(.2, .9, .3, 1.5); }
+.wc-pre:hover { transform: scale(1.14); }
+.wc-pre.on, .wc-pre:focus-visible { outline: 2px solid var(--accent2); }
+.wc-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wc-sw { display: flex; align-items: center; gap: 9px; padding: 6px; border-radius: 10px; background: light-dark(#fff, #191922); cursor: pointer; }
+.wc-sw:hover { background: light-dark(#fafafd, #21212c); }
+.wc-sw input { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; flex: none; }
+.wc-sw input::-webkit-color-swatch-wrapper { padding: 0; }
+.wc-sw input::-webkit-color-swatch { border: 1px solid light-dark(#1b1d3722, #ffffff2e); border-radius: 8px; }
+.wc-sl { display: grid; grid-template-columns: 96px 1fr 40px; align-items: center; gap: 8px; }
+.wc-sl output { text-align: right; color: light-dark(#696b7d, #8d8fa0); font-variant-numeric: tabular-nums; }
+.wc-sl input { width: 100%; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+.wc-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wc-acts button { height: 32px; border: 0; border-radius: 9px; background: light-dark(#e6e6ee, #22222d); color: inherit; font: inherit; cursor: pointer; transition: background .12s, transform .12s; }
+.wc-acts button:hover { background: light-dark(#dcdce6, #2c2c39); }
+.wc-acts button:active { transform: scale(.97); }
+.wc-acts button:disabled { opacity: .4; cursor: default; }

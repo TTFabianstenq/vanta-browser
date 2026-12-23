@@ -6,6 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
   <title>New Tab</title>
   <link rel="stylesheet" href="newtab.css">
+  <link rel="stylesheet" href="wallcolors.css">
+  <link rel="stylesheet" href="widgets.css">
 </head>
 <body class="intro">
   <div id="wall"></div>
@@ -32,8 +34,14 @@
     </section>
     <div id="tips"></div>
   </main>
+  <div id="w-left" class="w-side"></div>
+  <div id="w-right" class="w-side"></div>
+  <button id="w-tray" type="button" hidden>Widgets</button>
+  <script src="wallxmas.js"></script>
   <script src="wall.js"></script>
+  <script src="wallcolors.js"></script>
   <script src="drag.js"></script>
+  <script src="widgets.js"></script>
   <script src="newtab.js"></script>
 </body>
 </html>

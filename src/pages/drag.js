@@ -7,11 +7,12 @@
 //   items: () => [elements in order],
 //   axis: 'x' | 'y' | 'grid' (or a function returning one),
 //   skip: '.close',                    never start a drag here
+//   units: (el) => [[elements], …],    what moves as one when you drag el (a tab group); else every item by itself
 //   range: (index) => [first, last],   where this item may go (tabs: pinned ones stay together)
 //   into: (el) => bool,                items that others can be dropped into (folders)
 //   scroller: () => element,           scrolls when you hold an item at its edge
 //   calm: () => bool,                  no animation
-//   onDrop: (el, to, from), onInto: (el, target), onEnd: () => {},
+//   onDrop: (el, to, from, units in their new order), onInto: (el, target), onEnd: () => {},
 // });
 // s.active, s.cancel()
 window.vantaSortable = (container, o) => {
@@ -25,19 +26,24 @@ window.vantaSortable = (container, o) => {
 
   function begin() {
     if (settle) settle();
-    const items = o.items();
-    const from = items.indexOf(d.el);
+    const units = o.units ? o.units(d.el) : o.items().map((el) => [el]);
+    const items = units.map((u) => u[0]);
+    const from = units.findIndex((u) => u.includes(d.el));
     if (from === -1) { d = null; return false; }
-    d.items = items; d.from = d.to = from; d.axis = axis();
+    d.units = units; d.items = items; d.from = d.to = from; d.axis = axis();
     d.scroller = (o.scroller && o.scroller()) || null;
     d.s0 = d.scroller ? { x: d.scroller.scrollLeft, y: d.scroller.scrollTop } : { x: 0, y: 0 };
-    d.rects = items.map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    d.rects = units.map((u) => {
+      const all = u.map((el) => el.getBoundingClientRect());
+      const x = Math.min(...all.map((r) => r.left)), y = Math.min(...all.map((r) => r.top));
+      return { x, y, w: Math.max(...all.map((r) => r.right)) - x, h: Math.max(...all.map((r) => r.bottom)) - y };
+    });
     const [lo, hi] = o.range ? o.range(from) : [0, items.length - 1];
     d.lo = Math.max(0, lo); d.hi = Math.min(items.length - 1, hi);
     d.live = true;
     d.target = null;
     container.classList.add('sorting');
-    d.el.classList.add('lifted');
+    units[from].forEach((el) => el.classList.add('lifted'));
     try { d.el.setPointerCapture(d.pid); } catch { /* the pointer is already gone */ }
     return true;
   }
@@ -67,7 +73,7 @@ window.vantaSortable = (container, o) => {
       else dy = Math.max(lo.y - me.y, Math.min(hi.y + hi.h - me.h - me.y, dy));
     }
     d.dx = dx; d.dy = dy;
-    d.el.style.transform = `translate(${dx}px, ${dy}px)`;
+    d.units[d.from].forEach((el) => { el.style.transform = `translate(${dx}px, ${dy}px)`; });
     const cx = me.x + dx + me.w / 2, cy = me.y + dy + me.h / 2;
 
     // Over the middle of a folder: into it, nothing moves aside.
@@ -104,10 +110,10 @@ window.vantaSortable = (container, o) => {
     if (to !== d.to) { d.to = to; shift(slots(to)); }
   }
   function shift(at) {
-    d.items.forEach((el, i) => {
+    d.units.forEach((u, i) => {
       if (i === d.from) return;
       const x = at[i].x - d.rects[i].x, y = at[i].y - d.rects[i].y;
-      el.style.transform = x || y ? `translate(${x}px, ${y}px)` : '';
+      u.forEach((el) => { el.style.transform = x || y ? `translate(${x}px, ${y}px)` : ''; });
     });
   }
 
@@ -146,23 +152,24 @@ window.vantaSortable = (container, o) => {
     const into = drop && g.target;
     const to = drop && !into ? g.to : g.from;
     d = g; const at = slots(to); if (!drop || into) shift(at); d = null;
-    g.el.classList.add('settling');
+    const mine = g.units[g.from];
+    mine.forEach((el) => el.classList.add('settling'));
     const me = g.rects[g.from];
     if (into) { g.el.style.transform = `translate(${g.dx}px, ${g.dy}px) scale(.3)`; g.el.style.opacity = '0'; }
-    else g.el.style.transform = `translate(${at[g.from].x - me.x}px, ${at[g.from].y - me.y}px)`;
+    else mine.forEach((el) => { el.style.transform = `translate(${at[g.from].x - me.x}px, ${at[g.from].y - me.y}px)`; });
     let timer = 0;
     settle = () => {
       clearTimeout(timer); settle = null;
       container.classList.add('snap'); // the real order takes over without a second animation
       container.classList.remove('sorting');
-      g.items.forEach((el) => { el.style.transform = ''; });
+      g.units.flat().forEach((el) => { el.style.transform = ''; });
       g.el.style.opacity = '';
-      g.el.classList.remove('lifted', 'settling');
+      mine.forEach((el) => el.classList.remove('lifted', 'settling'));
       if (into) { if (o.onInto) o.onInto(g.el, into); }
       else if (to !== g.from && g.el.isConnected) {
-        const rest = g.items.filter((x) => x !== g.el);
-        if (to >= rest.length) rest[rest.length - 1].after(g.el); else rest[to].before(g.el);
-        o.onDrop(g.el, to, g.from);
+        const rest = g.units.filter((u) => u !== mine);
+        if (to >= rest.length) rest[rest.length - 1].at(-1).after(...mine); else rest[to][0].before(...mine);
+        o.onDrop(g.el, to, g.from, [...rest.slice(0, to), mine, ...rest.slice(to)]);
       }
       void container.offsetWidth;
       container.classList.remove('snap');

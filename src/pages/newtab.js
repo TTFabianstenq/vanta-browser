@@ -67,6 +67,11 @@ function timeSaved(blocked) {
   return `${(secs / 3600).toFixed(1)} h`;
 }
 
+// "Plain" in a color you picked, with text that stays readable on it.
+function plainWall(c) {
+  document.body.style.colorScheme = c ? (window.vantaColors.wantsDarkText(c) ? 'light' : 'dark') : '';
+  if (c) $('#wall').style.background = window.vantaColors.plainCss(c);
+}
 async function load() {
   if (!api) return;
   const [stats, sites, engine] = await Promise.all([api.stats(), api.topSites(), api.engine()]);
@@ -81,16 +86,36 @@ async function load() {
   NTP = n;
   const wall = n.wallpaper || 'aurora';
   document.body.dataset.wall = wall;
+  document.body.classList.toggle('light', !!n.light);
   if (n.base) document.body.style.backgroundColor = n.base;
   document.body.classList.toggle('calm', calm());
+  { // a note about the season's looks, until you've seen it
+    let el = $('#season'); const want = n.season && n.season.hint && api.custom;
+    if (el && !want) el.remove();
+    else if (!el && want) {
+      el = document.createElement('div'); el.id = 'season';
+      el.innerHTML = '<i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="1.5"/><path d="M3 7h18v3H3zM12 7v13M12 7C10 2 5.500 3 7 6c.6 1 3 1 5 1zM12 7c2-5 6.500-4 5-1-.6 1-3 1-5 1z"/></svg></i><span><b></b><small></small></span><button data-s="on">Try it</button><button data-s="seen" class="no" aria-label="No thanks" title="No thanks">\u2715</button>';
+      el.querySelector('b').textContent = `${n.season.name} looks are here`; el.querySelector('small').textContent = `Until ${n.season.until}. Your own look comes back after.`;
+      el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) api.custom.set('season', b.dataset.s); });
+      document.body.append(el);
+    }
+  }
+  if (window.vantaWidgets) window.vantaWidgets.render(n.widgets || {});
   // Live wallpaper where the PC can draw it, else the plain one.
-  const live = !!window.vantaWall && window.vantaWall.has(wall)
-    && window.vantaWall.show(wall, { a: stats.theme ? stats.theme.a : '', b: stats.theme ? stats.theme.b : '', base: n.base, move: n.aurora !== false && !calm() });
-  if (!live && window.vantaWall) window.vantaWall.hide();
+  const info = window.vantaWall.info(wall) || {};
+  const own = !!info.a; // comes in its own colors, not the theme's
+  const col = window.vantaColors.colorsOf(wall, (n.wallColors || {})[wall], stats.theme, n.base);
+  const live = window.vantaWall.has(wall)
+    && window.vantaWall.show(wall, { ...col, base: n.light && !own ? '#101014' : n.base, flip: !!n.light && !own, move: n.aurora !== false && !calm() });
+  if (!live) window.vantaWall.hide();
   document.body.classList.toggle('live', live);
-  $('.aurora').classList.toggle('off', live || !['aurora', 'nebula', 'silk'].includes(wall));
+  document.body.classList.toggle('own', own);
+  $('#wall').style.background = '';
+  plainWall(wall === 'solid' && (n.wallColors || {}).solid ? col : null);
+  if (own && !live) $('#wall').style.background = `linear-gradient(0deg, ${col.a}, ${col.b} 70%)`; // no graphics card
+  $('.aurora').classList.toggle('off', live || own || !['aurora', 'nebula', 'silk', 'topo'].includes(wall));
   $('.aurora').classList.toggle('still', n.aurora === false || calm());
-  $('#wall').style.backgroundImage = wall === 'image' && n.wallUrl ? `url("${n.wallUrl.replace(/["\\]/g, '')}")` : '';
+  if (wall === 'image' && n.wallUrl) $('#wall').style.backgroundImage = `url("${n.wallUrl.replace(/["\\]/g, '')}")`;
   $('#dim').style.opacity = String((Number(n.dim) || 0) / 100);
   $('#search').hidden = n.search === false;
   tick();
@@ -333,7 +358,7 @@ function closeShortcutForm() {
   if (m) m.remove();
 }
 // ── Customize panel: wallpaper, darkening, theme and colors right on this page ──
-const CZ_WALLS = [['aurora', 'Aurora'], ['nebula', 'Nebula'], ['silk', 'Silk'], ['dusk', 'Dusk'], ['ocean', 'Ocean'], ['mesh', 'Mesh'], ['solid', 'Plain'], ['image', 'Your photo']];
+const CZ_WALLS = [...window.vantaWall.list.map((w) => [w.id, w.name]), ['image', 'Your photo']];
 const CZ_DIM = [[0, 'Off'], [20, 'Light'], [40, 'Medium'], [60, 'Strong']];
 const CZ_SVG = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -348,32 +373,49 @@ async function renderCustomize() {
   if (box.hidden || !api || !api.custom) return;
   const c = await api.custom.get();
   const wallUrl = c.imageUrl ? String(c.imageUrl).replace(/["\\']/g, '') : '';
-  const walls = CZ_WALLS.map(([id, name]) => {
+  const wallBtn = ([id, name]) => {
     if (id === 'image') {
       const style = c.hasImage && wallUrl ? ` style="background-image:url('${czEsc(wallUrl)}')"` : '';
       return `<button class="cz-wall w-image${c.wallpaper === 'image' ? ' on' : ''}" data-k="ntpWallpaper" data-v="image" data-has="${c.hasImage ? 1 : 0}"${style} title="${c.hasImage ? 'Use your photo' : 'Choose a photo from your PC'}">${c.hasImage ? '' : czIcon('img')}<span>${name}</span></button>`;
     }
-    return `<button class="cz-wall w-${id}${c.wallpaper === id ? ' on' : ''}" data-k="ntpWallpaper" data-v="${id}"><span>${name}</span></button>`;
-  }).join('');
+    return `<button class="cz-wall w-${id}${c.wallpaper === id ? ' on' : ''}" data-shot="${id}" data-k="ntpWallpaper" data-v="${id}"><span>${name}</span></button>`;
+  };
+  const walls = CZ_WALLS.map(wallBtn).join('');
   const dim = CZ_DIM.map(([v, n]) => `<button class="${Number(c.dim) === v ? 'on' : ''}" data-k="ntpDim" data-v="${v}" data-num="1">${n}</button>`).join('');
-  const themes = c.themes.map((t) => `<button class="cz-theme${c.themeBase === t.id ? ' on' : ''}" data-k="themeBase" data-v="${czEsc(t.id)}"><i style="background:linear-gradient(135deg,${czEsc(t.bg3)},${czEsc(t.bg)})"></i>${czEsc(t.name)}</button>`).join('');
-  const accents = c.accents.map((a) => `<button class="cz-accent${c.accent === a.id ? ' on' : ''}" data-k="accent" data-v="${czEsc(a.id)}" title="${czEsc(a.name)}" aria-label="${czEsc(a.name)}" style="background:linear-gradient(135deg,${czEsc(a.a)},${czEsc(a.b)})"></button>`).join('');
+  const themeBtn = (t) => `<button class="cz-theme${c.themeBase === t.id ? ' on' : ''}" data-k="themeBase" data-v="${czEsc(t.id)}"><i style="background:linear-gradient(135deg,${czEsc(t.bg3)},${czEsc(t.bg)})"></i>${czEsc(t.name)}</button>`;
+  const themes = c.themes.filter((t) => !t.season).map(themeBtn).join('');
+  const accentBtn = (a) => `<button class="cz-accent${c.accent === a.id ? ' on' : ''}" data-k="accent" data-v="${czEsc(a.id)}" title="${czEsc(a.name)}" aria-label="${czEsc(a.name)}" style="background:linear-gradient(135deg,${czEsc(a.a)},${czEsc(a.b)})"></button>`;
+  const accents = c.accents.filter((a) => !a.season).map(accentBtn).join('');
+  const season = c.season ? `<div class="cz-season"><div class="cz-label">${czEsc(c.season.name)} <em>until ${czEsc(c.season.until)}</em></div>
+        <div class="cz-walls">${window.vantaWall.seasonal.map((w) => wallBtn([w.id, w.name])).join('')}</div>
+        <div class="cz-themes">${c.themes.filter((t) => t.season).map(themeBtn).join('')}</div>
+        <div class="cz-accents">${c.accents.filter((a) => a.season).map(accentBtn).join('')}<button class="cz-all" data-k="season" data-v="${c.season.on ? 'back' : 'on'}">${c.season.on ? 'Back to my old look' : 'Dress up everything'}</button></div></div>` : '';
+  // Changing something draws the panel again: stay where you were.
+  const old = box.querySelector('.cz-body'); const top = old ? old.scrollTop : 0;
+  const at = document.activeElement && box.contains(document.activeElement) ? ['data-wc', 'data-pre', 'data-wcact', 'data-v'].map((a) => document.activeElement.hasAttribute(a) && `[${a}="${CSS.escape(document.activeElement.getAttribute(a))}"]`).find(Boolean) : '';
   box.innerHTML = `
     <div class="cz-head"><b>Customize</b><button class="cz-x" title="Close" aria-label="Close">${czIcon('x')}</button></div>
     <div class="cz-body">
+      ${season}
       <div class="cz-label">Wallpaper</div>
       <div class="cz-walls">${walls}</div>
       <button class="cz-upload">${czIcon('up')}${c.hasImage ? 'Choose a different photo' : 'Upload your own photo'}</button>
       ${czErr ? `<div class="cz-err">${czEsc(czErr)}</div>` : ''}
+      ${c.wallpaper === 'image' ? '' : `<div class="cz-label">Wallpaper colors</div>${window.vantaColors.html(c.wallpaper, c.wallColors[c.wallpaper], c.theme, c.base)}`}
       ${!['solid', 'image'].includes(c.wallpaper) ? `<div class="cz-row">Animate the wallpaper<button class="cz-toggle${c.aurora ? ' on' : ''}" data-k="ntpAurora" data-v="${c.aurora ? '0' : '1'}" data-bool="1" aria-label="Animate the wallpaper"></button></div>` : ''}
+      <div class="cz-label">Widgets</div>
+      ${[['ntpWeather', 'Weather'], ['ntpTodo', 'To-do list'], ['ntpFocus', 'Focus timer'], ['ntpNotes', 'Notes']].map(([k, name]) => `<div class="cz-row">${name}<button class="cz-toggle${c.widgets[k] ? ' on' : ''}" data-k="${k}" data-v="${c.widgets[k] ? '0' : '1'}" data-bool="1" aria-label="${name}"></button></div>`).join('')}
       <div class="cz-label">Darken wallpaper</div>
       <div class="cz-seg">${dim}</div>
       <div class="cz-label">Theme</div>
       <div class="cz-themes">${themes}</div>
-      <div class="cz-label">Colors</div>
+      <div class="cz-label">Theme colors</div>
       <div class="cz-accents">${accents}</div>
       <a class="cz-more" href="vanta://settings/#appearance">More options in Settings</a>
     </div>`;
+  box.querySelector('.cz-body').scrollTop = top;
+  if (at) { const f = box.querySelector(at); if (f) f.focus({ preventScroll: true }); }
+  window.vantaColors.paint(box, { all: c.wallColors, theme: c.theme, base: c.base, light: c.light });
 }
 async function czUpload() {
   czErr = '';
@@ -393,6 +435,10 @@ function closeCustomize() {
   czErr = '';
 }
 if (api && api.custom) {
+  window.vantaColors.bind($('#cz'), {
+    onLive: (id, c) => { if (id === 'solid') plainWall(c); else window.vantaWall.tune(c); },
+    onSave: (id, colors) => api.custom.set('wallColors', { id, colors }),
+  });
   $('#customize').addEventListener('click', openCustomize);
   $('#cz').addEventListener('click', async (e) => {
     if (e.target.closest('.cz-x')) { closeCustomize(); $('#customize').focus(); return; }
@@ -426,6 +472,9 @@ document.addEventListener('pointermove', (e) => {
 if (api && api.onSettingsChanged) api.onSettingsChanged(() => { load().then(renderCustomize); });
 
 const TIPS = [
+  'Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> to see all your tabs at once.',
+  '<kbd>Shift</kbd>+click a link to peek at it without leaving the page.',
+  'Right-click a tab to put it in a group. Click the group’s label to fold it away.',
   'Press <kbd>Ctrl</kbd>+<kbd>K</kbd> for the command palette — tabs, history and every setting in one place.',
   'Press <kbd>Ctrl</kbd>+<kbd>\\</kbd> to put two tabs side by side.',
   'Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> to switch to vertical tabs.',

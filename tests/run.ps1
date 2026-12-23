@@ -8,12 +8,12 @@ $electron = Join-Path $root 'node_modules\electron\dist\electron.exe'
 $atOnce = 4
 $limit = 240 # seconds per test
 # Tests that check more than one situation run once for each.
-$scenarios = @{ pcvpntest = @('found', 'none'); vpntest = @('inuse', 'own'); handstest = @('drag', 'sound', 'passwords', 'buttons') }
+$scenarios = @{ pcvpntest = @('found', 'none'); vpntest = @('inuse', 'own'); handstest = @('drag', 'sound', 'passwords', 'buttons'); seasontest = @('during', 'after'); tabstest = @('groups', 'restore', 'peek', 'overview', 'light') }
 # Situations of these don't get in each other's way, so they may run together.
-$together = @('handstest')
+$together = @('handstest', 'tabstest', 'seasontest')
 if (-not $Tests) { $Tests = Get-ChildItem $PSScriptRoot -Filter '*test.js' | ForEach-Object { $_.BaseName } }
 # The longest ones first, so the last to finish isn't one that started late.
-$long = @('regresstest', 'startuptest', 'datatest')
+$long = @('regresstest', 'startuptest', 'datatest', 'walltest', 'shieldstest')
 $Tests = @($long | Where-Object { $Tests -contains $_ }) + @($Tests | Where-Object { $long -notcontains $_ })
 $queue = New-Object System.Collections.ArrayList
 foreach ($t in $Tests) {

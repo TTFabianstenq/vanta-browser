@@ -2,23 +2,23 @@
 :root { --bg: #0b0b10; --panel: #13131a; --line: #ffffff10; --text: #e8e9ef; --muted: #8b8fa3; --accent: #8b6cff; --accent2: #2ed3f0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 18px max(24px, calc(50vw - 420px)); background: #0b0b10ee; backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 18px max(24px, calc(50vw - 420px)); background: light-dark(#fafafcee, #0b0b10ee); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 20px; font-weight: 600; white-space: nowrap; }
 h1 svg { width: 22px; height: 22px; color: var(--accent); }
-.search { flex: 1; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 10px; background: var(--panel); border: 1px solid #ffffff14; }
+.search { flex: 1; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 10px; background: var(--panel); border: 1px solid light-dark(#1b1d370e, #ffffff14); }
 .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px #8b6cff2e; }
 .search svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
 .search input { flex: 1; border: 0; background: none; color: var(--text); font: inherit; outline: none; }
-#clear { height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #ffffff1c; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
-#clear:hover { background: #1d1d27; }
+#clear { height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid light-dark(#1b1d3714, #ffffff1c); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+#clear:hover { background: light-dark(#f1f1f5, #1d1d27); }
 main { padding: 8px max(24px, calc(50vw - 420px)) 60px; }
 .day { margin-top: 20px; }
 .day h2 { margin: 0 0 6px 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .group { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
 .item { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 10px; text-decoration: none; color: inherit; }
-.item:hover { background: #ffffff09; }
+.item:hover { background: light-dark(#1b1d3706, #ffffff09); }
 .item time { width: 62px; flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.fav { width: 18px; height: 18px; flex: none; border-radius: 4px; display: grid; place-items: center; background: #ffffff10; font-size: 10px; font-weight: 700; color: #cfd1dc; overflow: hidden; }
+.fav { width: 18px; height: 18px; flex: none; border-radius: 4px; display: grid; place-items: center; background: light-dark(#1b1d370c, #ffffff10); font-size: 10px; font-weight: 700; color: light-dark(#303241, #cfd1dc); overflow: hidden; }
 .fav img { width: 16px; height: 16px; }
 .t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .t b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -26,6 +26,6 @@ main { padding: 8px max(24px, calc(50vw - 420px)) 60px; }
 .rm { width: 26px; height: 26px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; opacity: 0; display: grid; place-items: center; }
 .rm svg { width: 14px; height: 14px; }
 .item:hover .rm, .rm:focus-visible { opacity: 1; }
-.rm:hover { background: #ffffff14; color: #fff; }
+.rm:hover { background: light-dark(#1b1d370e, #ffffff14); color: light-dark(#17181c, #fff); }
 #empty { text-align: center; color: var(--muted); margin-top: 80px; }
-#more { display: block; margin: 20px auto 0; height: 36px; padding: 0 18px; border-radius: 10px; border: 1px solid #ffffff1c; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+#more { display: block; margin: 20px auto 0; height: 36px; padding: 0 18px; border-radius: 10px; border: 1px solid light-dark(#1b1d3714, #ffffff1c); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }

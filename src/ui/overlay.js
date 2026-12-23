@@ -35,7 +35,87 @@ window.vanta.on('ov:open', (payload) => {
   else if (mode === 'feedback') renderFeedback(payload);
   else if (mode === 'downloads') renderDownloads(payload.data, payload.anchor, true);
   else if (mode === 'mixer') renderMixer(payload.data, payload.anchor, true);
+  else if (mode === 'boost') renderBoost(payload.data, payload.anchor);
+  else if (mode === 'signin') renderSignin(payload);
+  else if (mode === 'overview') renderOverview(payload.data);
+  else if (mode === 'tabcard') renderTabCard(payload);
 });
+
+// ── boost: your own look for this site ──
+const BOOST_LOOKS = [
+  ['Clean', {}], ['Night', { dark: true }], ['Paper', { tint: '#e8c48a', strength: 55, contrast: 95 }], ['Grape', { dark: true, tint: '#8b5cff', strength: 60 }],
+  ['Matrix', { dark: true, tint: '#1eff7a', strength: 100, font: 'mono' }], ['Bubblegum', { tint: '#ff6ec7', strength: 75, font: 'rounded' }], ['Noir', { sat: 0, contrast: 115 }], ['Neon', { dark: true, sat: 190, contrast: 112 }],
+];
+const BOOST_PLAIN = { on: true, tint: '', strength: 70, dark: false, sat: 100, light: 100, contrast: 100, font: '', size: 100 };
+function renderBoost(d, anchor) {
+  let b = { ...BOOST_PLAIN, ...d.boost };
+  const w = 336;
+  const left = Math.max(8, Math.min(anchor.x + anchor.width - w + 6, window.innerWidth - w - 8));
+  const top = anchor.y + anchor.height + 8;
+  const slide = (k, name, min, max) => `<label class="bo-slide"><span>${name}</span><input class="mx-range" type="range" min="${min}" max="${max}" step="${k === 'size' ? 5 : 1}" data-b="${k}" aria-label="${name}"><b></b></label>`;
+  root.innerHTML = `<div class="backdrop"></div>
+  <div class="card dlp bo" style="left:${left}px;top:${top}px;width:${w}px;max-height:${Math.max(260, window.innerHeight - top - 12)}px">
+    <div class="dl-head"><span class="dl-logo">${icon('wand')}</span><div class="dl-ht"><b>Boost</b><small class="dl-sub">${esc(d.host)}${d.private ? ' · forgotten when Vanta closes' : ''}</small></div><button class="toggle" data-b-on title="Turn this boost on or off" aria-label="Boost on"></button></div>
+    <div class="bo-body">
+      <div class="bo-looks">${BOOST_LOOKS.map(([name, l], i) => `<button data-look="${i}" title="${name}"><i style="--t:${l.tint || (l.sat === 0 ? '#8b8b8b' : i === 7 ? '#ff2e93' : '#8b9cff')};background:${l.dark ? '#14141b' : l.tint ? `color-mix(in srgb, ${l.tint} 30%, #fff)` : '#fff'};color:${l.dark ? '#fff' : '#22242e'};font-family:${esc((d.fonts.find((f) => f.id === (l.font || '')) || {}).css || 'inherit').replace(/&quot;/g, "'")}">Aa</i><span>${name}</span></button>`).join('')}</div>
+      <div class="bo-label">Color</div>
+      <div class="bo-wheelrow"><div class="bo-wheel" tabindex="0" role="slider" aria-label="Color"><i></i></div>
+        <div class="bo-side">${slide('strength', 'Strength', 10, 100)}<button class="btn bo-none">No color</button><div class="bo-opt" data-dark><span>Flip to dark</span><div class="toggle"></div></div></div></div>
+      <div class="bo-label">Font</div>
+      <div class="bo-fonts">${d.fonts.map((f) => `<button data-font="${esc(f.id)}" style="font-family:${esc(f.css).replace(/&quot;/g, "'") || 'inherit'}">${esc(f.name)}</button>`).join('')}</div>
+      ${slide('size', 'Size', 70, 160)}${slide('light', 'Brightness', 50, 130)}${slide('contrast', 'Contrast', 60, 150)}${slide('sat', 'Color amount', 0, 200)}
+      <div class="sh-acts"><button data-act="block">${icon('target')}<span>Hide something</span></button><button data-act="reset">${icon('undo')}<span>Start over</span></button></div>
+    </div>
+  </div>`;
+  const box = root.querySelector('.bo'); const wheel = box.querySelector('.bo-wheel'); const dot = wheel.firstElementChild;
+  const hex = (h, s) => { const f = (n) => { const k = (n + h / 60) % 6; return Math.round(255 * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, '0'); }; return `#${f(5)}${f(3)}${f(1)}`; };
+  const polar = (c) => { const [r, g, bl] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255); const max = Math.max(r, g, bl), diff = max - Math.min(r, g, bl); const h = !diff ? 0 : max === r ? ((g - bl) / diff + 6) % 6 : max === g ? (bl - r) / diff + 2 : (r - g) / diff + 4; return [h * 60, max ? diff / max : 0]; };
+  const paint = () => {
+    box.querySelector('[data-b-on]').classList.toggle('on', b.on); box.classList.toggle('off', !b.on);
+    box.querySelectorAll('[data-b]').forEach((r) => { const k = r.dataset.b; r.value = b[k]; r.style.setProperty('--p', `${(b[k] - r.min) / (r.max - r.min) * 100}%`); r.nextElementSibling.textContent = `${b[k]}%`; });
+    box.querySelectorAll('[data-font]').forEach((f) => f.classList.toggle('on', f.dataset.font === b.font));
+    box.querySelector('[data-dark] .toggle').classList.toggle('on', b.dark); wheel.classList.toggle('none', !b.tint); box.querySelector('.bo-none').disabled = !b.tint;
+    box.querySelectorAll('[data-look]').forEach((l) => { const t = { ...BOOST_PLAIN, ...BOOST_LOOKS[l.dataset.look][1] }; l.classList.toggle('on', Object.keys(BOOST_PLAIN).every((k) => k === 'on' || k === 'size' || t[k] === b[k])); });
+    if (b.tint) { const [h, s] = polar(b.tint); const a = h * Math.PI / 180; dot.style.left = `${50 + Math.sin(a) * s * 50}%`; dot.style.top = `${50 - Math.cos(a) * s * 50}%`; dot.style.background = b.tint; }
+  };
+  const set = (p) => { b = { ...b, on: true, ...p }; paint(); send('ov:boost', 'set', b); };
+  const pick = (e) => { const r = wheel.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1; set({ tint: hex((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360, Math.min(1, Math.hypot(x, y))) }); };
+  wheel.addEventListener('pointerdown', (e) => { wheel.setPointerCapture(e.pointerId); wheel.classList.add('drag'); pick(e); });
+  wheel.addEventListener('pointermove', (e) => { if (wheel.classList.contains('drag')) pick(e); });
+  for (const t of ['pointerup', 'pointercancel']) wheel.addEventListener(t, () => wheel.classList.remove('drag'));
+  wheel.addEventListener('keydown', (e) => { const by = { ArrowRight: 8, ArrowUp: 8, ArrowLeft: -8, ArrowDown: -8 }[e.key]; if (!by) return; e.preventDefault(); const [h, s] = b.tint ? polar(b.tint) : [250, 0.7]; set({ tint: hex((h + by + 360) % 360, s) }); });
+  box.addEventListener('input', (e) => { const k = e.target.dataset.b; if (k) set({ [k]: Number(e.target.value) }); });
+  box.addEventListener('click', (e) => {
+    const t = e.target.closest('button, [data-dark]'); if (!t) return;
+    if (t.dataset.look) set({ ...BOOST_PLAIN, ...BOOST_LOOKS[t.dataset.look][1], size: b.size });
+    else if ('font' in t.dataset) set({ font: t.dataset.font });
+    else if ('dark' in t.dataset) set({ dark: !b.dark });
+    else if ('bOn' in t.dataset) set({ on: !b.on });
+    else if (t.classList.contains('bo-none')) set({ tint: '' });
+    else if (t.dataset.act === 'reset') set({ ...BOOST_PLAIN });
+    else if (t.dataset.act === 'block') send('ov:boost', 'block');
+  });
+  root.querySelector('.backdrop').addEventListener('mousedown', close);
+  paint();
+}
+
+// ── a site that asks for a name and password ──
+function renderSignin(d) {
+  root.innerHTML = `
+    <div class="backdrop dim"></div>
+    <form class="card prompt signin">
+      <div class="si-head"><span class="dl-logo">${icon('key')}</span><div><b>${esc(d.host)}</b><small>wants you to sign in</small></div></div>
+      ${d.again ? '<div class="si-bad">That name or password didn’t work.</div>' : ''}
+      ${d.realm ? `<div class="si-realm">The site says: “${esc(d.realm)}”</div>` : ''}
+      <input id="si-u" autocomplete="off" spellcheck="false" placeholder="User name" aria-label="User name">
+      <input id="si-p" type="password" autocomplete="off" placeholder="Password" aria-label="Password">
+      ${d.secure ? '' : `<div class="si-warn">${icon('warn')}<span>This connection isn’t encrypted. Others on your network could read the password.</span></div>`}
+      <div class="p-actions"><button type="button" class="btn" id="si-c">Cancel</button><button class="btn primary">Sign in</button></div>
+    </form>`;
+  root.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); send('ov:signin', document.getElementById('si-u').value, document.getElementById('si-p').value); });
+  document.getElementById('si-c').onclick = close;
+  setTimeout(() => { const u = document.getElementById('si-u'); if (u) u.focus(); }, 0);
+}
 
 // ── downloads panel (the ↓ button) ──
 const DL_KINDS = [
@@ -790,12 +870,16 @@ function renderShields(d, anchor) {
       </div>
       ${d.web ? `<div class="sh-body">
         <div class="big"><span class="n">${fmt(d.blocked)}</span><span class="l">ads &amp; trackers blocked on this page</span></div>
+        ${d.popups || d.hidden ? `<div class="sh-chips">${d.popups ? `<span class="sh-chip">${icon('expand')}${d.popups} pop-up${d.popups === 1 ? '' : 's'} stopped</span>` : ''}${d.hidden ? `<button class="sh-chip" id="sh-unhide" title="Show them again on this site">${icon('x')}${d.hidden} hidden by you · undo</button>` : ''}</div>` : ''}
         ${!d.blockerReady ? '<div class="domains"><div><span>Downloading filter lists…</span></div></div>' : ''}
         ${d.domains.length ? `<div class="domains">${d.domains.map(([h, n]) => `<div><span>${esc(h)}</span><span>${n}</span></div>`).join('')}</div>` : ''}
+        <div class="sh-acts"><button id="sh-pick" ${up ? '' : 'disabled'} title="Point at anything on the page to hide it for good">${icon('target')}<span>Block an element</span></button><button id="sh-broken" title="${d.shieldsUp ? 'Turns shields off here and reloads the page' : 'Turns shields back on and reloads the page'}">${icon(d.shieldsUp ? 'shieldOff' : 'shield')}<span>${d.shieldsUp ? 'Site looks broken?' : 'Turn shields back on'}</span></button></div>
       </div>` : ''}
       <div class="sh-section">
         <div class="sh-label">Protections (all sites)</div>
         ${opt('adblock', 'shield', 'Block ads &amp; trackers')}
+        ${opt('blockPopups', 'expand', 'Block pop-up ads')}
+        ${opt('annoyances', 'cookie', 'Hide cookie banners and nags')}
         ${opt('httpsOnly', 'lock', 'HTTPS-Only mode')}
         ${opt('block3pCookies', 'cookie', 'Block third-party cookies')}
         ${opt('stripParams', 'link', 'Strip tracking parameters')}
@@ -811,6 +895,10 @@ function renderShields(d, anchor) {
   root.querySelector('.backdrop').addEventListener('mousedown', close);
   const st = document.getElementById('site-toggle');
   if (st) st.addEventListener('click', () => send('ov:siteShields'));
+  const on = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
+  on('sh-pick', () => send('ov:blockElement'));
+  on('sh-broken', () => send('ov:siteShields'));
+  on('sh-unhide', () => send('ov:unhideParts'));
   root.querySelectorAll('.opt').forEach((o) => o.addEventListener('click', () => send('ov:setSetting', o.dataset.k, !d.settings[o.dataset.k])));
 }
 

@@ -7,13 +7,20 @@
 const {
   app, BrowserWindow, WebContentsView, session, ipcMain, Menu, clipboard,
   shell, dialog, net, protocol, webContents, safeStorage, nativeImage,
-  screen,
+  screen, Notification,
 } = require('electron');
+const { nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { getDomain, getHostname } = require('tldts');
+const { LISTS, ListStore, chosen: chosenLists, build: buildShields, humanCheck, overblocks } = require('./shields');
+const { pickerCode } = require('./picker');
+const { FONTS: BOOST_FONTS, NONE: NO_BOOST, cleanBoost, isPlain: plainBoost, boostCss, boostHost } = require('./boosts');
+const { Segments, KINDS: SKIP_KINDS } = require('./segments');
+const { Widgets, clean: cleanWidgets } = require('./widgets');
+const { SEASON, SEASON_KEYS, inSeason, seasonYear, until: seasonUntil, isSeasonal } = require('./season');
 const { ElectronBlocker, fromElectronDetails, Request: AdRequest } = require('@ghostery/adblocker-electron');
 const importer = require('./importer');
 const { Vault, parsePasswordCsv, generatePassword, originOf, siteOf } = require('./vault');
@@ -38,7 +45,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // Strip the "Electron/x" and app tokens so sites see a normal Chrome UA (Google sign-in etc).
-const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?vanta\/\S+/i, '');
+// Every Chromium browser sends only its main version here (Chrome/156.0.0.0); the full number stands out.
+const cleanUA = (ua) => ua.replace(/\s?Electron\/\S+/i, '').replace(/\s?vanta\/\S+/i, '').replace(/Chrome\/(\d+)[\d.]*/, 'Chrome/$1.0.0.0');
 const TRUE_UA = app.userAgentFallback; // with Vanta's and Electron's own names in it
 app.userAgentFallback = cleanUA(TRUE_UA);
 // Google's sign-in refuses a browser that says it is another one ("This browser or app may not be secure").
@@ -231,7 +239,8 @@ const DEFAULT_SETTINGS = {
   block3pCookies: true,
   stripParams: true,
   gpc: true,
-  fingerprint: true,
+  fingerprint: false,
+  blockPopups: true,
   bookmarksBar: true,
   hideAddress: false,
   verticalTabs: false,
@@ -248,6 +257,11 @@ const DEFAULT_SETTINGS = {
   uiFont: 'system',
   // ── customization ──
   themeBase: 'midnight',
+  themeSync: false,        // follow Windows' light/dark mode
+  themeDay: 'daylight',
+  themeNight: 'midnight',
+  tabPreviews: true,       // a small preview when you point at a tab
+  peek: true,              // Shift+click a link: look at it without leaving the page
   accentA: '#8b6cff',
   accentB: '#2ed3f0',
   density: 'normal',
@@ -263,7 +277,14 @@ const DEFAULT_SETTINGS = {
   tbPalette: true,
   tbVpn: true,
   tbSound: true,
+  tbBoost: true,
+  ntpWeather: true, ntpTodo: true, ntpFocus: true, ntpNotes: true, // new tab page widgets
+  // YouTube tools. Skipping asks SponsorBlock, another service, so it's off until you turn it on.
+  ytTools: true, ytSkipSponsor: false, ytSkipSelfpromo: false, ytSkipInteraction: false, ytSkipIntro: false, ytSkipOutro: false,
+  ytHideShorts: false, ytHideRecs: false, ytSpeed: 1,
+  tbOverview: true,
   ntpWallpaper: 'aurora',
+  ntpWallColors: {},   // wallpaper → { a, b, sat, light, speed }, only for the ones you changed
   ntpDim: 0,
   ntpName: '',
   ntpClock24: false,
@@ -315,7 +336,7 @@ const ACCENTS = {
   crimson: { name: 'Crimson', a: '#ef4444', b: '#fb923c' },
   custom: { name: 'Custom', a: '', b: '' }, // colors come from accentA / accentB
 };
-// Base themes: the dark surfaces behind everything. Vanta's interface, menus and its own pages use them.
+// Base themes: the surfaces behind everything. Vanta's interface, menus and its own pages use them.
 const THEMES = {
   midnight: { name: 'Midnight', bg: '#0c0c11', bg2: '#15151d', bg3: '#1d1d27', bg4: '#262632', line: '#262633', line2: '#33333f', text: '#e8e9ef', muted: '#8d8fa0', dim: '#5d5f6e' },
   oled: { name: 'OLED black', bg: '#000000', bg2: '#0a0a0c', bg3: '#101013', bg4: '#1a1a1f', line: '#1c1c22', line2: '#2a2a31', text: '#ececf1', muted: '#8a8b96', dim: '#55565f' },
@@ -325,19 +346,88 @@ const THEMES = {
   forest: { name: 'Forest', bg: '#0b120e', bg2: '#111a15', bg3: '#17231c', bg4: '#1f2e25', line: '#1f2e25', line2: '#2a3d31', text: '#e5f0e9', muted: '#8aa597', dim: '#587063' },
   plum: { name: 'Plum', bg: '#120c17', bg2: '#19111f', bg3: '#21172a', bg4: '#2b1f37', line: '#2c2038', line2: '#3a2b49', text: '#efe8f5', muted: '#a594b5', dim: '#6e5f7d' },
   ember: { name: 'Ember', bg: '#140b0b', bg2: '#1c1010', bg3: '#251515', bg4: '#311c1c', line: '#331d1d', line2: '#442727', text: '#f5e9e9', muted: '#b39191', dim: '#7a5c5c' },
+  daylight: { light: true, name: 'Daylight', bg: '#eceef4', bg2: '#fbfbfe', bg3: '#ffffff', bg4: '#e2e4ed', line: '#dadde8', line2: '#c9ccdb', text: '#1b1d29', muted: '#5d6075', dim: '#8488a0' },
+  paper: { light: true, name: 'Paper', bg: '#f1ebdf', bg2: '#fbf7ee', bg3: '#fffdf8', bg4: '#e8dfce', line: '#e0d6c3', line2: '#d0c4ac', text: '#2e261b', muted: '#6f624e', dim: '#978a74' },
+  blossom: { light: true, name: 'Blossom', bg: '#f7e9ef', bg2: '#fef6f9', bg3: '#ffffff', bg4: '#f0dbe4', line: '#ecd5df', line2: '#dfc1ce', text: '#301b25', muted: '#7b5a69', dim: '#a5859a' },
+  sky: { light: true, name: 'Sky', bg: '#e2edf8', bg2: '#f4f9fe', bg3: '#ffffff', bg4: '#d3e2f2', line: '#cbdbec', line2: '#b4c9df', text: '#14233a', muted: '#4d637e', dim: '#7c91ab' },
 };
+Object.assign(ACCENTS, SEASON.accents); Object.assign(THEMES, SEASON.themes);
+// ── looks for a season (season.js) ──
+const seasonDate = () => (!app.isPackaged && process.env.VANTA_DATE ? new Date(process.env.VANTA_DATE) : new Date()); // tests pick a day
+const seasonOn = () => inSeason(seasonDate());
+/** What may be picked now: the season's own only while it lasts. */
+const offered = (key, all) => Object.entries(all).filter(([id]) => !isSeasonal(key, id) || seasonOn());
+function seasonInfo() {
+  if (!seasonOn()) return null;
+  const on = SEASON_KEYS.some((k) => isSeasonal(k, data.settings[k]));
+  return { name: SEASON.name, until: seasonUntil(), on, hint: !on && data.seasonSeen !== seasonYear(seasonDate()) };
+}
+/** Keeps what you had before you picked one of the season's looks. */
+function rememberLook(prev) {
+  for (const k of SEASON_KEYS) if (isSeasonal(k, data.settings[k]) && !isSeasonal(k, prev[k])) data.seasonBefore[k] = prev[k];
+}
+/** Back to the look from before; what can't come back (a deleted photo) gets Vanta's own. */
+function dropSeason() {
+  let changed = false;
+  for (const k of SEASON_KEYS) {
+    if (!isSeasonal(k, data.settings[k])) continue;
+    const old = data.seasonBefore[k];
+    data.settings[k] = !isSeasonal(k, old) && validSetting(k, old) ? old : DEFAULT_SETTINGS[k];
+    changed = true;
+  }
+  if (changed) data.seasonBefore = {};
+  return changed;
+}
+function lookChanged() { themeChanged(); saveSoon(); pushStateSoon(); broadcastSettings(); ytChanged(); }
+function seasonAction(what) {
+  data.seasonSeen = seasonYear(seasonDate());
+  if (what === 'on' && seasonOn()) {
+    const s = SEASON.set; const prev = { ...data.settings };
+    for (const k of ['ntpWallpaper', 'accent', 'themeDay', 'themeNight']) if (data.settings.themeSync || !k.startsWith('theme')) data.settings[k] = s[k];
+    if (!data.settings.themeSync) { const day = look().light; data.settings.themeBase = day ? s.themeDay : s.themeNight; data.settings[day ? 'themeDay' : 'themeNight'] = data.settings.themeBase; }
+    rememberLook(prev);
+  } else if (what === 'back') dropSeason();
+  lookChanged();
+  return true;
+}
+let seasonWas = null;
+function seasonCheck() { // Vanta may stay open over the first or the last day
+  const now = seasonOn(); const was = seasonWas; seasonWas = now;
+  if (was === null || was === now) return;
+  if (!now) dropSeason();
+  lookChanged();
+}
+// The theme in use: the one you picked, or the day/night pair when it follows Windows.
+const lookId = () => {
+  const s = data.settings;
+  const id = s.themeSync ? (nativeTheme.shouldUseDarkColors ? s.themeNight : s.themeDay) : s.themeBase;
+  return THEMES[id] ? id : 'midnight';
+};
+const look = () => THEMES[lookId()];
+const titleBarColors = () => ({ color: look().bg, symbolColor: look().light ? '#4a4d5e' : '#c9ccd6' });
+const themeVars = (t) => `:root { ${t.light ? 'color-scheme: light !important; ' : ''}--bg: ${t.bg} !important; --bg2: ${t.bg2} !important; --bg3: ${t.bg3} !important; --bg4: ${t.bg4} !important; --panel: ${t.bg2} !important; --panel2: ${t.bg3} !important;
+      --line: ${t.line} !important; --line2: ${t.line2} !important; --text: ${t.text} !important; --muted: ${t.muted} !important; --dim: ${t.dim} !important; }
+      body { background-color: var(--bg); }\n`;
+// Accent colors made for dark surfaces are too pale to read on light ones: same color, deeper.
+function deepen(hex, least) {
+  let c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const lum = () => c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (let i = 0; i < 30 && 1.05 / (lum() + 0.05) < least; i++) c = c.map((v) => v * 0.95);
+  return `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
 const LOOK_CHOICES = {
   density: ['compact', 'normal', 'comfy'],
   corners: ['sharp', 'normal', 'round'],
   tabStyle: ['soft', 'pill', 'line'],
   uiScale: [90, 100, 110, 125],
-  ntpWallpaper: ['aurora', 'nebula', 'silk', 'dusk', 'ocean', 'mesh', 'solid', 'image'],
+  ntpWallpaper: ['aurora', 'nebula', 'galaxy', 'retro', 'peaks', 'clouds', 'dusk', 'ocean', 'fireflies', 'snow', 'rain', 'lava', 'silk', 'topo', 'mesh', 'solid', 'image', ...SEASON.walls],
   pageFrame: ['floating', 'edge'],
   soundVolume: ['quiet', 'normal', 'loud'],
   ntpDim: [0, 20, 40, 60],
+  ytSpeed: [1, 1.25, 1.5, 1.75, 2],
   devtoolsTheme: ['dark', 'light', 'system'],
 };
-const LOOK_KEYS = new Set(['themeBase', 'accent', 'accentA', 'accentB', 'density', 'corners', 'tabStyle', 'tbReload', 'tbForward', 'tbShields', 'tbStar', 'tbExtensions', 'tbSplit', 'tbPalette', 'tbVpn', 'tbSound', 'customCss', 'motion', 'pageFrame']);
+const LOOK_KEYS = new Set(['themeBase', 'themeSync', 'tbOverview', 'accent', 'accentA', 'accentB', 'density', 'corners', 'tabStyle', 'tbReload', 'tbForward', 'tbShields', 'tbStar', 'tbExtensions', 'tbSplit', 'tbPalette', 'tbVpn', 'tbSound', 'tbBoost', 'customCss', 'motion', 'pageFrame']);
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 const SLEEP_CHOICES = [0, 5, 20, 60, 120];
 // Fonts for Vanta's own interface (tabs, toolbar, menus, new tab, settings). All ship with Windows.
@@ -386,22 +476,40 @@ const FONT_FORMATS = { '.ttf': 'truetype', '.otf': 'opentype', '.woff': 'woff', 
 const customFontById = (id) => (Array.isArray(data.customFonts) ? data.customFonts : []).find((f) => `custom:${f.id}` === id) || null;
 const theme = () => {
   const s = data.settings;
-  if (s.accent === 'custom') return { name: 'Custom', a: HEX_RE.test(s.accentA) ? s.accentA : ACCENTS.aurora.a, b: HEX_RE.test(s.accentB) ? s.accentB : ACCENTS.aurora.b };
-  return ACCENTS[s.accent] || ACCENTS.aurora;
+  const t = s.accent === 'custom' ? { name: 'Custom', a: HEX_RE.test(s.accentA) ? s.accentA : ACCENTS.aurora.a, b: HEX_RE.test(s.accentB) ? s.accentB : ACCENTS.aurora.b }
+    : ACCENTS[s.accent] || ACCENTS.aurora;
+  return look().light ? { ...t, a: deepen(t.a, 4.4), b: deepen(t.b, 3.2) } : t;
 };
+// Colors for one of Vanta's own wallpapers, checked; null when there's nothing usable (or it's your photo).
+function cleanWallColors(id, c) {
+  if (id === 'image' || !LOOK_CHOICES.ntpWallpaper.includes(id) || !c || typeof c !== 'object' || !HEX_RE.test(c.a) || !HEX_RE.test(c.b)) return null;
+  const num = (v, min, max) => (Number.isFinite(v) ? Math.round(Math.min(max, Math.max(min, v))) : 100);
+  return { a: c.a.toLowerCase(), b: c.b.toLowerCase(), sat: num(c.sat, 0, 200), light: num(c.light, 40, 140), speed: num(c.speed, 0, 300) };
+}
+function setWallColors(arg) {
+  const id = String((arg && arg.id) || '');
+  const next = { ...settings().ntpWallColors };
+  if (arg && arg.colors) { const c = cleanWallColors(id, arg.colors); if (!c) return false; next[id] = c; } else delete next[id];
+  data.settings.ntpWallColors = next;
+  saveSoon(); broadcastSettings();
+  return true;
+}
 // Every value the settings page sends is checked: right key, right type, allowed value.
 function validSetting(key, value) {
   if (!(key in DEFAULT_SETTINGS) || typeof value !== typeof DEFAULT_SETTINGS[key]) return false;
+  if (isSeasonal(key, value) && !seasonOn()) return false;
   if (key === 'searchEngine') return Object.prototype.hasOwnProperty.call(ENGINES, value);
   if (key === 'accent') return Object.prototype.hasOwnProperty.call(ACCENTS, value);
   if (key === 'tabSleepMinutes') return SLEEP_CHOICES.includes(value);
   if (key === 'secureDns') return Object.prototype.hasOwnProperty.call(DNS_PROVIDERS, value);
   if (key === 'themeBase') return Object.prototype.hasOwnProperty.call(THEMES, value);
+  if (key === 'themeDay' || key === 'themeNight') return Object.prototype.hasOwnProperty.call(THEMES, value) && !!THEMES[value].light === (key === 'themeDay');
   if (key === 'accentA' || key === 'accentB') return HEX_RE.test(value);
   if (key === 'ntpWallpaper' && value === 'image') return !!wallpaperFile();
   if (LOOK_CHOICES[key]) return LOOK_CHOICES[key].includes(value);
   if (key === 'ntpName') return value.length <= 30 && !/[<>]/.test(value);
   if (key === 'customCss') return value.length <= 20000;
+  if (key === 'ntpWallColors') return false; // through setWallColors
   if (key === 'uiFont') return Object.prototype.hasOwnProperty.call(FONTS, value) || !!customFontById(value);
   if (key === 'downloadDir') return false; // only settable through the folder picker
   if (key === 'forgetMode') return ['off', 'chosen', 'all'].includes(value);
@@ -415,11 +523,18 @@ let data = {
   history: [],           // {url,title,lastVisit,visits}
   bookmarks: [],         // {url,title}
   shieldsDown: [],       // hostnames with shields disabled
+  hiddenParts: {},       // host → selectors hidden with "Block an element"
+  filters: { choice: {}, custom: [], mine: '' }, // ad blocker lists switched by hand, added lists, own rules
+  seasonBefore: {},           // the look you had before picking a Christmas one
+  seasonSeen: 0,              // the year you saw the note about them
+  boosts: {},                 // host → your own look for that site (see boosts.js)
+  widgets: {},                // new tab page widgets: to-do list, notes, city, focus timer (see widgets.js)
   hiddenTopSites: [],
   shortcuts: [],              // new tab page tiles the user added: { id, title, url }
   customFonts: [],            // uploaded fonts: { id, name, file }
   stats: { blocked: 0, upgraded: 0, paramsStripped: 0, cookiesBlocked: 0 },
   session: [],
+  groups: [],                 // tab groups in the saved session: { id, name, color, collapsed }
   apps: [],                   // sidebar web apps: { id, name, url, color, icon, separate, notify, badge, keepAlive }
   workspaces: [],             // { id, name, icon, color }
   activeWorkspace: null,
@@ -454,6 +569,15 @@ function loadData() {
   data.apps = data.apps.filter((a) => a && typeof a.id === 'string' && typeof a.url === 'string' && /^https?:/.test(a.url));
   if (!Array.isArray(data.workspaces) || !data.workspaces.length) data.workspaces = [{ id: 'w1', name: 'Personal', icon: '🏠', color: '#8b6cff' }];
   if (!data.workspaces.some((w) => w.id === data.activeWorkspace)) data.activeWorkspace = data.workspaces[0].id;
+  sanitizeShields();
+  if (!data.seasonBefore || typeof data.seasonBefore !== 'object' || Array.isArray(data.seasonBefore)) data.seasonBefore = {};
+  if (!seasonOn()) dropSeason();
+  seasonWas = seasonOn();
+  {
+    const saved = data.settings.ntpWallColors; const ok = {};
+    if (saved && typeof saved === 'object') for (const id of LOOK_CHOICES.ntpWallpaper) { const c = Object.prototype.hasOwnProperty.call(saved, id) ? cleanWallColors(id, saved[id]) : null; if (c) ok[id] = c; }
+    data.settings.ntpWallColors = ok;
+  }
   sanitizeVpn();
   loadSitePerms();
   const siteList = (v) => (Array.isArray(v) ? v : []).filter((s) => typeof s === 'string' && /^[a-z0-9.-]{1,253}$/.test(s)).slice(0, 2000);
@@ -466,6 +590,31 @@ function loadData() {
 }
 
 // ───────────────────────────── bookmarks (tree: {id,url,title,favicon} | {id,folder,title,children}) ─────────────────────────────
+// Everything about the ad blocker that comes from the data file, checked before use.
+function sanitizeShields() {
+  const parts = {};
+  for (const [h, list] of Object.entries(data.hiddenParts && typeof data.hiddenParts === 'object' ? data.hiddenParts : {})) {
+    const ok = Array.isArray(list) ? list.filter(okSelector).slice(0, 300) : [];
+    if (/^[a-z0-9.-]{1,253}$/.test(h) && ok.length) parts[h] = ok;
+  }
+  data.hiddenParts = parts;
+  const looks = {};
+  for (const [h, b] of Object.entries(data.boosts && typeof data.boosts === 'object' ? data.boosts : {})) {
+    const c = cleanBoost(b);
+    if (/^[a-z0-9.:[\]-]{1,253}$/.test(h) && !plainBoost(c)) looks[h] = c;
+  }
+  data.boosts = looks;
+  data.widgets = cleanWidgets(data.widgets);
+  const f = data.filters && typeof data.filters === 'object' ? data.filters : {};
+  const choice = {};
+  for (const [k, v] of Object.entries(f.choice && typeof f.choice === 'object' ? f.choice : {})) if (typeof v === 'boolean' && LISTS.some((l) => l.id === k)) choice[k] = v;
+  const custom = (Array.isArray(f.custom) ? f.custom : []).filter((c) => c && /^c[a-z0-9]{4,20}$/.test(c.id) && /^https:\/\//i.test(c.url || '')).slice(0, 20).map((c) => ({ id: c.id, url: String(c.url), name: String(c.name || c.url).slice(0, 80) }));
+  data.filters = { choice, custom, mine: typeof f.mine === 'string' ? f.mine.slice(0, 100000) : '' };
+  // Made-up fingerprints got people flagged as bots, so they were turned off once, for everybody. Turning them
+  // on again afterwards sticks.
+  if (!data.quietPrints) { data.quietPrints = true; data.settings.fingerprint = false; }
+}
+
 let bmSeq = 0;
 const newBmId = () => `b${Date.now().toString(36)}${(bmSeq++).toString(36)}`;
 function ensureBmIds(nodes) {
@@ -729,10 +878,11 @@ function sessionUrl(url) {
 }
 function snapshotSession() {
   if (sessionFrozen || !win || win.isDestroyed()) return false;
-  const before = JSON.stringify(data.session || null);
+  const before = JSON.stringify([data.session || null, data.groups || null]);
   try { data.window = { ...win.getNormalBounds(), maximized: win.isMaximized() }; } catch { /* window going away */ }
-  data.session = tabs.filter((t) => !t.private && !t.app && sessionUrl(t.url)).map((t) => ({ url: sessionUrl(t.url), title: t.url.startsWith('vanta://error') ? '' : String(t.title || '').slice(0, 300), pinned: t.pinned, ws: t.ws, ...(t.id === activeId ? { active: true } : {}), ...(t.partition ? { partition: t.partition } : {}) }));
-  return JSON.stringify(data.session) !== before;
+  data.session = tabs.filter((t) => !t.private && !t.app && !t.peek && sessionUrl(t.url)).map((t) => ({ url: sessionUrl(t.url), title: t.url.startsWith('vanta://error') ? '' : String(t.title || '').slice(0, 300), pinned: t.pinned, ws: t.ws, ...(t.id === activeId ? { active: true } : {}), ...(t.partition ? { partition: t.partition } : {}), ...(t.group ? { group: t.group } : {}) }));
+  data.groups = groups.filter((g) => data.session.some((x) => x.group === g.id)); // a group of only private tabs is never written down
+  return JSON.stringify([data.session, data.groups]) !== before;
 }
 setInterval(() => { if (snapshotSession()) saveSoon(); }, 30000).unref();
 function saveNow() {
@@ -779,6 +929,7 @@ function resolveInput(raw) {
 
 // ───────────────────────────── shields ─────────────────────────────
 let blocker = null;
+let popups = null; // the same kind of engine, only for pop-up windows
 const hardened = new Set();
 const httpExceptions = new Set();
 const permDecisions = new Map();
@@ -889,13 +1040,20 @@ function onBeforeRequest(details, cb) {
     } catch { /* ignore */ }
     if (settings().stripParams && shieldsUpFor(url)) {
       const clean = stripTracking(url);
-      if (clean) { data.stats.paramsStripped++; saveSoon(); return cb({ redirectURL: clean }); }
+      if (clean && details.method === 'GET') { data.stats.paramsStripped++; saveSoon(); return cb({ redirectURL: clean }); }
+      // Rules for single sites from the filter lists.
+      if (blocker && settings().adblock && details.method === 'GET' && url.includes('?')) {
+        try {
+          const r = blocker.match(AdRequest.fromRawDetails({ url, sourceUrl: url, type: 'main_frame' })).rewrite;
+          if (r && r.url && r.url !== url && getHostname(r.url) === getHostname(url)) { data.stats.paramsStripped++; saveSoon(); return cb({ redirectURL: r.url }); }
+        } catch { /* leave the link alone */ }
+      }
     }
     return cb({});
   }
 
   const top = topUrlFor(details);
-  if (!blocker || !settings().adblock || !shieldsUpFor(top)) return cb({});
+  if (!blocker || !settings().adblock || !shieldsUpFor(top) || humanCheck(url)) return cb({});
   let result;
   try { result = blocker.match(fromElectronDetails(details)); } catch { return cb({}); }
   let cloaked = '';
@@ -915,19 +1073,76 @@ function onBeforeRequest(details, cb) {
   cb({});
 }
 
+// Chromium browsers introduce themselves with "client hint" headers on every secure request. Electron leaves
+// them out, and a browser that says Chromium without them looks like a bot to many sites. These are the very
+// same values a page can already read from navigator.userAgentData, so nothing here is made up.
+let hints = null; // { base: {…}, more: {…}, lang }
+let hintsReady = null;
+const hintsFor = new Map(); // origin → names of the extra hints it asked for (Accept-CH)
+function learnHints(wc) {
+  if (hintsReady) return;
+  hintsReady = Promise.race([
+    wc.executeJavaScript(`(async () => { const u = navigator.userAgentData; const m = await u.getHighEntropyValues(['architecture', 'bitness', 'formFactors', 'fullVersionList', 'model', 'platformVersion', 'uaFullVersion', 'wow64']); return { brands: u.brands, mobile: u.mobile, platform: u.platform, m, langs: [...navigator.languages] }; })()`).then((u) => {
+      const q = (v) => `"${String(v == null ? '' : v).replace(/["\\]/g, '')}"`;
+      const list = (b) => (b || []).map((x) => `${q(x.brand)};v=${q(x.version)}`).join(', ');
+      const m = u.m || {};
+      hints = {
+        base: { 'sec-ch-ua': list(u.brands), 'sec-ch-ua-mobile': u.mobile ? '?1' : '?0', 'sec-ch-ua-platform': q(u.platform) },
+        more: {
+          'sec-ch-ua-arch': q(m.architecture), 'sec-ch-ua-bitness': q(m.bitness), 'sec-ch-ua-full-version-list': list(m.fullVersionList),
+          'sec-ch-ua-full-version': q(m.uaFullVersion), 'sec-ch-ua-model': q(m.model), 'sec-ch-ua-platform-version': q(m.platformVersion), 'sec-ch-ua-wow64': m.wow64 ? '?1' : '?0',
+          'sec-ch-ua-form-factors': (m.formFactors || ['Desktop']).map(q).join(', '),
+        },
+        first: String(u.langs[0] || ''),
+        lang: u.langs.map((l, i) => (i ? `${l};q=${Math.max(0.1, 1 - i / 10).toFixed(1)}` : l)).join(','),
+      };
+    }),
+    new Promise((r) => setTimeout(r, 4000)),
+  ]).catch((e) => debug('hints', e.message)).then(() => { hintsReady = Promise.resolve(); });
+}
+const secureSite = (u) => u.protocol === 'https:' || (u.protocol === 'http:' && /^(localhost$|127\.|\[::1\]$)/.test(u.hostname));
+function introduce(details, h) {
+  if (!hints) return h;
+  let u; try { u = new URL(details.url); } catch { return h; }
+  const lang = Object.keys(h).find((k) => /^accept-language$/i.test(k));
+  if (lang && hints.lang && h[lang] === hints.first) h[lang] = hints.lang; // the same languages a page sees
+  if (!secureSite(u) || isGoogleSignin(details.url)) return h;
+  if (Object.keys(h).some((k) => /^sec-ch-ua$/i.test(k))) return h;
+  const asked = hintsFor.get(u.origin);
+  const extra = {}; if (asked) for (const n of asked) extra[n] = hints.more[n];
+  return { ...hints.base, ...extra, ...h };
+}
+function noteHints(details, headers) {
+  if (details.resourceType !== 'mainFrame' || !hints) return;
+  const k = Object.keys(headers).find((x) => x.toLowerCase() === 'accept-ch');
+  if (!k) return;
+  const names = [].concat(headers[k]).join(',').toLowerCase().split(',').map((x) => x.trim()).filter((x) => Object.prototype.hasOwnProperty.call(hints.more, x));
+  if (hintsFor.size > 2000) hintsFor.clear();
+  try { const u = new URL(details.url); if (secureSite(u)) hintsFor.set(u.origin, names); } catch { /* ignore */ }
+}
+
 function onBeforeSendHeaders(details, cb) {
-  const h = details.requestHeaders;
+  if (!hints && hintsReady) { hintsReady.then(() => sendHeaders(details, cb)); return; }
+  sendHeaders(details, cb);
+}
+function sendHeaders(details, cb) {
+  let h = details.requestHeaders;
   if (isGoogleSignin(details.url) || (details.resourceType !== 'mainFrame' && isGoogleSignin(topUrlFor(details)))) {
     for (const k of Object.keys(h)) if (/^user-agent$/i.test(k)) delete h[k];
     h['User-Agent'] = TRUE_UA;
   } else if (h['User-Agent'] === TRUE_UA) {
     h['User-Agent'] = CHROMIUM_UA(); // a tab that just left Google sign-in
   }
-  if (settings().gpc) { h['Sec-GPC'] = '1'; h['DNT'] = '1'; }
+  h = introduce(details, h);
+  if (settings().gpc) h['Sec-GPC'] = '1'; // not the old DNT header: hardly any browser sends it anymore
   if (settings().block3pCookies && details.resourceType !== 'mainFrame') {
     const top = topUrlFor(details);
-    if (isThirdParty(details.url, top) && shieldsUpFor(top) && (h.Cookie || h.cookie)) {
+    const check = humanCheck(details.url);
+    if (isThirdParty(details.url, top) && shieldsUpFor(top) && (h.Cookie || h.cookie) && check !== 'check') {
+      // Google's robot check gets its own cookie back, not the ones that say who you are.
+      const own = check === 'google' ? /(?:^|;\s*)(_GRECAPTCHA=[^;]*)/.exec(h.Cookie || h.cookie) : null;
       delete h.Cookie; delete h.cookie;
+      if (own) h.Cookie = own[1];
       data.stats.cookiesBlocked++;
     }
   }
@@ -944,7 +1159,8 @@ function onHeadersReceived(details, cb) {
       blocker.onHeadersReceived(details, (r) => { if (r && r.responseHeaders) { headers = r.responseHeaders; modified = true; } });
     } catch { /* ignore */ }
   }
-  if (settings().block3pCookies && details.resourceType !== 'mainFrame' && isThirdParty(details.url, top) && shieldsUpFor(top)) {
+  noteHints(details, headers);
+  if (settings().block3pCookies && details.resourceType !== 'mainFrame' && isThirdParty(details.url, top) && shieldsUpFor(top) && !humanCheck(details.url)) {
     for (const k of Object.keys(headers)) if (k.toLowerCase() === 'set-cookie') { delete headers[k]; modified = true; }
   }
   // JavaScript turned off for this site (lock icon › JavaScript › Block): an extra Content-Security-Policy
@@ -996,9 +1212,62 @@ function adScriptsFor(e, frameUrl, top) {
       callerContext: { frameId: e.frameId, processId: e.processId },
     });
     if (active === false || !scripts.length) return [];
-    if (e.senderFrame === e.sender.mainFrame) adScriptsPreloaded.add(`${e.processId}:${e.frameId}`);
+    if (e.senderFrame === e.sender.mainFrame) adScriptsPreloaded.add(`${e.processId}:${e.frameId}`); // the library only runs in the top page
     return scripts.map(scopeScript);
   } catch (err) { debug('scriptlets', err.message); return []; }
+}
+// Hiding rules for a frame's own site, ready before the page draws: plain styles, the lists' advanced rules, and
+// whatever you hid yourself with "Block an element".
+function hidingFor(frameUrl, top) {
+  if (!settings().adblock || !/^https?:/i.test(frameUrl) || !shieldsUpFor(top)) return null;
+  const host = getHostname(frameUrl) || '';
+  const mine = Object.prototype.hasOwnProperty.call(data.hiddenParts, host) ? data.hiddenParts[host] : [];
+  let css = mine.map((s) => `${s} { display: none !important; }`).join('\n');
+  let rules = [];
+  if (blocker) {
+    try {
+      const r = blocker.getCosmeticsFilters({ url: frameUrl, hostname: host, domain: getDomain(frameUrl) || '', getBaseRules: false, getInjectionRules: false, getExtendedRules: true, getRulesFromHostname: true, getRulesFromDOM: false });
+      if (r.active !== false) { css += `\n${r.styles || ''}`; rules = r.extended || []; }
+    } catch (err) { debug('hiding', err.message); }
+  }
+  return css.trim() || rules.length ? { css, rules } : null;
+}
+// ── pop-up ads ──
+function popupAd(url, page, tab) {
+  if (!popups || !settings().adblock || !settings().blockPopups || !/^https?:/i.test(url) || !/^https?:/i.test(page || '') || !shieldsUpFor(page) || humanCheck(url)) return false;
+  let hit = false;
+  try { hit = popups.match(AdRequest.fromRawDetails({ url, sourceUrl: page, type: 'sub_frame' })).match; } catch { /* no */ }
+  if (!hit) return false;
+  data.stats.popups = (data.stats.popups || 0) + 1; data.stats.blocked++; saveSoon();
+  if (tab) { tab.blocked++; tab.popups = (tab.popups || 0) + 1; const h = getHostname(url) || url; tab.blockedDomains[h] = (tab.blockedDomains[h] || 0) + 1; }
+  pushStateSoon(); refreshShieldsPanel();
+  return true;
+}
+// ── "Block an element" ──
+const okSelector = (s) => typeof s === 'string' && s.length > 0 && s.length <= 600 && !/[{}<;]|\/\*|@/.test(s);
+async function blockElement(tab, x = -1, y = -1) {
+  if (!tab || !tab.view || !/^https?:/i.test(tab.url)) return;
+  const wc = tab.view.webContents; const host = getHostname(tab.url);
+  if (!settings().adblock || !shieldsUpFor(tab.url)) { ui.send('ui:toast', 'Turn shields on for this site first'); return; }
+  wc.focus();
+  let sel = '';
+  const z = wc.getZoomFactor() || 1;
+  try { sel = await wc.executeJavaScriptInIsolatedWorld(1190, [{ code: pickerCode(x < 0 ? -1 : x / z, y < 0 ? -1 : y / z, { a: theme().a, b: theme().b }) }]); } catch { return; } // the page went away
+  if (!sel || !okSelector(sel) || getHostname(tab.url) !== host) return;
+  const list = Object.prototype.hasOwnProperty.call(data.hiddenParts, host) ? data.hiddenParts[host] : (data.hiddenParts[host] = []);
+  if (!list.includes(sel)) list.push(sel);
+  saveSoon();
+  wc.insertCSS(`${sel} { display: none !important; }`, { cssOrigin: 'user' }).catch(() => {});
+  ui.send('ui:toast', 'Hidden. It stays gone on this site. Undo it from the shield.');
+  refreshShieldsPanel(); broadcastSettings();
+}
+function unhideParts(host, sel) {
+  if (!Object.prototype.hasOwnProperty.call(data.hiddenParts, host)) return;
+  if (sel) data.hiddenParts[host] = data.hiddenParts[host].filter((s) => s !== sel);
+  if (!sel || !data.hiddenParts[host].length) delete data.hiddenParts[host];
+  saveSoon(); broadcastSettings();
+  for (const t of tabs) if (t.view && getHostname(t.url) === host) t.view.webContents.reload();
+  refreshShieldsPanel();
 }
 const COSMETIC = '@ghostery/adblocker/inject-cosmetic-filters';
 const MUTATION = '@ghostery/adblocker/is-mutation-observer-enabled';
@@ -1090,11 +1359,16 @@ async function vantaProtocol(req) {
   if (!full.startsWith(PAGES + path.sep) || !fs.existsSync(full)) return new Response('Not found', { status: 404 });
   const res = await net.fetch(pathToFileURL(full).toString());
   const headers = new Headers(res.headers);
+  let body = res.body;
+  if (full.endsWith('.html') && look() !== THEMES.midnight) {
+    body = (await res.text()).replace('</head>', () => `<style id="vanta-theme">${themeVars(look())}</style></head>`);
+    headers.delete('content-length');
+  }
   // Internal pages may never be embedded by websites (clickjacking / data theft).
   headers.set('Content-Security-Policy', "frame-ancestors 'none'");
   headers.set('X-Frame-Options', 'DENY');
   headers.set('Referrer-Policy', 'no-referrer');
-  return new Response(res.body, { status: res.status, headers });
+  return new Response(body, { status: res.status, headers });
 }
 const isVantaUrl = (u) => /^vanta:/i.test(u || '');
 
@@ -1282,12 +1556,15 @@ function askBounds() {
 }
 function askPump() {
   if (!win || win.isDestroyed() || !overlay) return;
-  const visible = (q) => q.tabId == null || q.tabId === activeId || (split && split.includes(q.tabId));
+  const visible = (q) => q.tabId == null || q.tabId === activeId || (split && split.includes(q.tabId)) || (peek && q.tabId === peek.tab.id);
+  if (overlayMode === 'tabcard') closeOverlay(false);
   if (overlayMode === 'perm') {
     if (askShown && askQueue.includes(askShown) && visible(askShown)) return;
     closeOverlay(false);
   }
   if (overlayMode) return; // another panel is open: ask once it closes
+  const login = signins.find(visible);
+  if (login) { signinShown = login; openOverlay('signin', { host: login.host, realm: login.realm, secure: login.secure, again: login.again }); return; }
   const q = askQueue.find(visible);
   if (!q) { // "Save password?" comes back if something else took its place before you answered
     if (pwSaveState && Date.now() - pwSaveState.at > 3 * 60000) pwSaveState = null;
@@ -1330,7 +1607,9 @@ function hardenSession(ses, sesKey = 'main') {
   ses.setProxy(proxyConfig).catch(() => {}); // the VPN, if it's on
   ses.setSpellCheckerEnabled(settings().spellcheck);
   ses.protocol.handle('vanta', vantaProtocol);
+  ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-procedural.js') });
   ses.registerPreloadScript({ type: 'frame', filePath: PAGE_PRELOAD });
+  ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-youtube.js') });
   if (blocker) attachBlocker(ses); else installRequestPipeline(ses);
 
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -1986,47 +2265,43 @@ app.on('login', (e, _wc, details, authInfo, callback) => {
 });
 // ── Filter lists ──
 // "Full" adds uBlock Origin's annoyance lists + cookie-banner lists on top of ads & trackers.
-const ENGINE_FILE = (full) => path.join(app.getPath('userData'), full ? 'adblock-engine-full.bin' : 'adblock-engine.bin');
-const ENGINE_CACHE = () => ENGINE_FILE(!!settings().annoyances);
+const ENGINE_CACHE = () => path.join(app.getPath('userData'), 'shields-engine.bin');
+const POPUP_CACHE = () => path.join(app.getPath('userData'), 'shields-popups.bin');
+const INFO_CACHE = () => path.join(app.getPath('userData'), 'shields-engine.json');
+let listsInfo = {}; // about the engine in use: { key, at, rules, version }
 // A copy of the default (Full) lists built into Vanta (npm run engine), so blocking works from the very
 // first page: on a first run without internet, or when the saved copy is damaged.
 const BUILTIN_ENGINE = path.join(__dirname, 'assets', 'adblock-engine.bin');
-// YouTube changes its ad tricks constantly; uBlock's "quick fixes" list follows daily, so refresh daily.
-const LISTS_MAX_AGE = 864e5;
-const listsUpdatedAt = () => { try { return fs.statSync(ENGINE_CACHE()).mtimeMs; } catch { return null; } };
+const BUILTIN_POPUPS = path.join(__dirname, 'assets', 'adblock-popups.bin');
+// YouTube changes its ad tricks constantly, so Vanta looks for new rules every few hours. Each list has its own
+// pace (see shields.js) and unchanged ones aren't downloaded again.
+const LISTS_CHECK = 3 * 3600e3;
+const listsUpdatedAt = () => (blockerSource && blockerSource !== 'built-in' ? listsInfo.at || null : null);
+const windowsLangs = () => { try { return [...new Set(app.getPreferredSystemLanguages().map((l) => l.toLowerCase().split('-')[0]))]; } catch { return []; } };
+const listsOn = () => chosenLists({ annoyances: !!settings().annoyances, choice: data.filters.choice, custom: data.filters.custom, langs: windowsLangs() });
+const listsKey = () => crypto.createHash('sha1').update(JSON.stringify([listsOn().map((l) => l.id), data.filters.mine, app.getVersion()])).digest('hex');
+let store = null;
+const listStore = () => store || (store = new ListStore(path.join(app.getPath('userData'), 'Filters'), (u, o) => net.fetch(u, o)));
 let blockerSource = null; // 'saved' | 'built-in' | 'fresh'
 let listsError = null;    // why the last download failed, for Settings
 
-// The library's own downloader reads whatever comes back: a GitHub error or rate-limit page became an
-// empty list, and Vanta then ran for a day without, say, EasyPrivacy. So: time out, check the status,
-// refuse error pages. A failure here makes the library retry, then the whole update fails safely.
-async function listFetch(url) {
-  const name = String(url).split('/').pop();
-  const res = await Promise.race([
-    net.fetch(url, { cache: 'no-store' }),
-    new Promise((_, no) => setTimeout(() => no(new Error(`${name}: timed out`)), 30000)),
-  ]);
-  if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
-  const text = await res.text();
-  if (!text.trim() || /^\s*<(!doctype|html)/i.test(text)) throw new Error(`${name}: not a filter list`);
-  return { ok: true, status: res.status, text: async () => text, json: async () => JSON.parse(text) };
-}
 // A quick check that an engine really blocks: a well-known ad script, a normal script left alone, and
 // YouTube's ad-removal scripts present (they need uBlock's resources file).
-function engineProblem(e) {
+function engineProblem(e, own) { // own: your own rules block something big on purpose
   try {
     const blocked = (url, type) => e.match(AdRequest.fromRawDetails({ url, type, sourceUrl: 'https://example.com/' })).match;
     if (!blocked('https://securepubads.g.doubleclick.net/tag/js/gpt.js', 'script')) return 'the lists don’t block ads';
-    if (blocked('https://example.com/app.js', 'script')) return 'the lists block normal pages';
+    const wrong = own ? '' : overblocks(e);
+    if (wrong) return `the lists block normal pages (${wrong})`;
     const yt = e.getCosmeticsFilters({ url: 'https://www.youtube.com/watch?v=x', hostname: 'www.youtube.com', domain: 'youtube.com', getBaseRules: false, getInjectionRules: true, getExtendedRules: false, getRulesFromHostname: true, getRulesFromDOM: false });
     if (!yt.scripts.length) return 'the YouTube fixes are missing';
     return null;
   } catch (err) { return err.message; }
 }
-function readEngine(file) {
+function readEngine(file, own) {
   try {
     const e = ElectronBlocker.deserialize(fs.readFileSync(file));
-    const bad = engineProblem(e);
+    const bad = engineProblem(e, own);
     if (bad) throw new Error(bad);
     return e;
   } catch (err) { debug('[shields] unusable lists', path.basename(file), err.message); return null; }
@@ -2037,65 +2312,104 @@ function writeFileAtomic(file, buf) {
   fs.writeFileSync(tmp, buf);
   fs.renameSync(tmp, file);
 }
-function useEngine(next, source) {
+function useEngine(next, source, pops) {
   const old = blocker;
   if (old && old !== next) for (const ses of hardened) { try { old.disableBlockingInSession(ses); } catch { /* not enabled */ } }
-  blocker = next; blockerSource = source;
+  // Which of the lists' "only for this browser" parts count for Vanta.
+  const env = new Map([['env_chromium', true], ['ext_ublock', true], ['cap_user_stylesheet', true]]);
+  for (const e of [next, pops]) if (e) { try { e.updateEnv(env); } catch (err) { debug('[shields] env', err.message); } }
+  blocker = next; blockerSource = source; popups = pops || null;
   for (const ses of hardened) attachBlocker(ses);
   pushStateSoon();
 }
+const readPopups = (file) => { try { return ElectronBlocker.deserialize(fs.readFileSync(file)); } catch { return null; } };
 // Runs before the first tab is made, so no page ever loads before blocking is on. Local files only:
 // it never waits for the network. Fresh lists are fetched in the background afterwards.
 function loadBlockerNow() {
   const cache = ENGINE_CACHE();
   if (fs.existsSync(cache)) {
-    const e = readEngine(cache);
-    if (e) return useEngine(e, 'saved');
+    try { listsInfo = JSON.parse(fs.readFileSync(INFO_CACHE(), 'utf8')) || {}; } catch { listsInfo = {}; }
+    const e = readEngine(cache, listsInfo.own);
+    if (e) {
+      return useEngine(e, 'saved', readPopups(POPUP_CACHE()) || readPopups(BUILTIN_POPUPS));
+    }
+    listsInfo = {};
     try { fs.rmSync(cache, { force: true }); } catch { /* ignore */ } // damaged or from an older Vanta
   }
   const e = readEngine(BUILTIN_ENGINE);
-  if (e) useEngine(e, 'built-in');
+  if (e) useEngine(e, 'built-in', readPopups(BUILTIN_POPUPS));
   else console.error('Ad blocker: no usable lists yet, downloading.');
 }
 
+// Putting 140,000 rules together takes a moment, so it happens next to Vanta instead of freezing it.
+function buildEngines(input) {
+  return new Promise((resolve, reject) => {
+    const inline = () => { try { resolve(buildShields(input)); } catch (e) { reject(e); } };
+    let w; let done = false;
+    try { w = new (require('worker_threads').Worker)(path.join(__dirname, 'shields.js'), { workerData: { shieldsBuild: input } }); } catch { inline(); return; }
+    w.once('message', (m) => { done = true; w.terminate(); if (m.ok) resolve(m); else reject(new Error(m.error)); });
+    w.once('error', (e) => { if (!done) { done = true; debug('[shields] worker', e.message); inline(); } });
+    w.once('exit', () => { if (!done) { done = true; inline(); } });
+  });
+}
 let listsUpdating = null;
-function updateFilterLists() {
-  if (!listsUpdating) listsUpdating = doUpdateFilterLists().finally(() => { listsUpdating = null; });
+let listsAgain = false; // something was switched while an update was running
+function updateFilterLists(force) {
+  if (!listsUpdating) {
+    listsUpdating = doUpdateFilterLists(force).finally(() => {
+      listsUpdating = null; broadcastSettings();
+      if (listsAgain) { listsAgain = false; listsChanged(); }
+    });
+    broadcastSettings();
+  }
   return listsUpdating;
 }
-async function doUpdateFilterLists() {
-  const full = !!settings().annoyances;
-  let fresh;
+async function doUpdateFilterLists(force) {
+  const key = listsKey();
   try {
-    fresh = await (full ? ElectronBlocker.fromPrebuiltFull(listFetch) : ElectronBlocker.fromPrebuiltAdsAndTracking(listFetch));
-    const bad = engineProblem(fresh);
-    if (bad) throw new Error(bad);
+    const got = await listStore().collect(listsOn(), force);
+    if (got.changed || key !== listsInfo.key || !blocker || blockerSource === 'built-in') {
+      const made = await buildEngines({ texts: got.texts, resources: got.resources, mine: data.filters.mine });
+      const fresh = ElectronBlocker.deserialize(made.engine), pops = ElectronBlocker.deserialize(made.popups);
+      const bad = engineProblem(fresh, made.own);
+      if (bad) throw new Error(bad);
+      if (key !== listsKey()) { listsAgain = true; return; } // switched something meanwhile
+      listsInfo = { key, at: Date.now(), rules: made.rules, own: made.own };
+      writeFileAtomic(ENGINE_CACHE(), made.engine); writeFileAtomic(POPUP_CACHE(), made.popups);
+      useEngine(fresh, 'fresh', pops);
+      // What Vanta saved before it had its own list system.
+      for (const f of ['adblock-engine-full.bin', 'adblock-engine.bin']) { try { fs.rmSync(path.join(app.getPath('userData'), f), { force: true }); } catch { /* later */ } }
+    } else listsInfo.at = Date.now();
+    writeFileAtomic(INFO_CACHE(), JSON.stringify(listsInfo));
+    listsError = got.errors.length ? got.errors.slice(0, 3).join(', ') : null;
   } catch (e) {
-    listsError = e.message; pushStateSoon(); broadcastSettings();
+    listsError = e.message; pushStateSoon();
     throw new Error(`${e.message}. Vanta keeps using the lists it has.`);
   }
-  if (full !== !!settings().annoyances) return; // switched modes meanwhile; that switch fetches its own
-  writeFileAtomic(ENGINE_FILE(full), fresh.serialize());
-  listsError = null;
-  useEngine(fresh, 'fresh');
-  broadcastSettings();
 }
-// Background refresh: daily, sooner when Vanta is on its built-in copy, and after a failure it tries
-// again in 1, 5, 15 and 60 minutes instead of waiting hours.
+// Something about the lists was switched: soon after (several clicks count as one) make the new set.
+let changedTimer = null;
+function listsChanged() {
+  clearTimeout(changedTimer);
+  changedTimer = setTimeout(() => {
+    if (listsUpdating) { listsAgain = true; return; }
+    updateFilterLists().catch((err) => { ui.send('ui:toast', `Couldn’t get the new filter lists yet: ${err.message}`); scheduleListsUpdate(60e3); });
+  }, 900);
+}
+// Background refresh every few hours, sooner when Vanta is on its built-in copy, and after a failure it tries
+// again in 1, 5, 15 and 60 minutes.
 let listsTimer = null;
 let listsFailures = 0;
 function scheduleListsUpdate(delay) {
   clearTimeout(listsTimer);
   listsTimer = setTimeout(async () => {
-    const due = !blocker || blockerSource === 'built-in' || Date.now() - (listsUpdatedAt() || 0) > LISTS_MAX_AGE;
-    if (!due) return scheduleListsUpdate(3 * 3600e3);
     try {
       await updateFilterLists();
       listsFailures = 0;
-      scheduleListsUpdate(3 * 3600e3);
+      scheduleListsUpdate(LISTS_CHECK);
     } catch (e) {
       debug('[shields] list update failed', e.message);
-      scheduleListsUpdate([60e3, 5 * 60e3, 15 * 60e3, 60 * 60e3][listsFailures++] || 3 * 3600e3);
+      scheduleListsUpdate([60e3, 5 * 60e3, 15 * 60e3, 60 * 60e3][listsFailures++] || LISTS_CHECK);
     }
   }, delay);
   if (listsTimer.unref) listsTimer.unref();
@@ -2144,13 +2458,13 @@ function savedWindowPlace(b) {
 }
 let closeConfirmed = false;
 let closeAsking = false;
-const mustConfirmClose = () => settings().confirmClose && !closeConfirmed && !installingUpdate && !!win && !win.isDestroyed() && tabs.filter((t) => !t.app).length > 1;
+const mustConfirmClose = () => settings().confirmClose && !closeConfirmed && !installingUpdate && !!win && !win.isDestroyed() && tabs.filter((t) => !t.app && !t.peek).length > 1;
 function confirmClose(then) {
   if (closeAsking) return;
   closeAsking = true;
   dialog.showMessageBox(win, {
     type: 'question', buttons: ['Close Vanta', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
-    message: `Close ${tabs.filter((t) => !t.app).length} tabs?`, checkboxLabel: 'Don’t ask again',
+    message: `Close ${tabs.filter((t) => !t.app && !t.peek).length} tabs?`, checkboxLabel: 'Don’t ask again',
   }).then((r) => {
     if (r.response !== 0) return;
     if (r.checkboxChecked) setSetting('confirmClose', false);
@@ -2172,9 +2486,9 @@ function createWindow() {
   win = new BrowserWindow({
     ...savedWindowPlace(b),
     minWidth: 520, minHeight: 360,
-    backgroundColor: '#0c0c11',
+    backgroundColor: look().bg,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: (THEMES[settings().themeBase] || THEMES.midnight).bg, symbolColor: '#c9ccd6', height: titleBarHeight() },
+    titleBarOverlay: { ...titleBarColors(), height: titleBarHeight() },
     title: readProfiles().list.length > 1 ? `Vanta — ${currentProfile().name}` : 'Vanta',
     show: false,
     // Vanta's own sounds may play without a click first (websites still can't).
@@ -2183,6 +2497,7 @@ function createWindow() {
   ui = win.webContents;
   ui.on('render-process-gone', (_e, d) => { if (!windowShown) windowCantDraw(`the window’s page stopped (${d.reason})`); else reviveInterface(ui, d.reason); });
   ui.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  learnHints(ui);
   ui.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   // Shown when it has drawn; if that never happens (graphics problems), shown anyway after 6 seconds so
   // Vanta is never left running invisibly.
@@ -2230,7 +2545,11 @@ function createTab(url = NEWTAB, opts = {}) {
     app: opts.app || null, ws: opts.app ? null : (wsById(opts.ws) ? opts.ws : data.activeWorkspace), badge: 0,
     audible: false, muted: false, blocked: 0, blockedDomains: {}, sleeping: false, lastActive: Date.now(),
     view: null, canGoBack: false, canGoForward: false, zoom: 1, upgradedFrom: null, navEntries: null,
+    group: groupById(opts.group) ? opts.group : null, peek: !!opts.peek,
   };
+  // A link opened from a tab in a group stays in that group.
+  const opener = opts.afterActive && activeTab();
+  if (opener && opener.group && !tab.app && !tab.pinned && !tab.peek && opener.ws === tab.ws && /^https?:/.test(url)) tab.group = opener.group;
   if (tab.private && !tab.partition) tab.partition = `vanta-private-${tab.id}-${Date.now()}`;
   let idx = tabs.length;
   if (opts.index != null) idx = opts.index;
@@ -2247,18 +2566,19 @@ function wakeTab(tab) {
   const view = new WebContentsView({
     webPreferences: {
       session: ses, contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false,
+      nodeIntegrationInSubFrames: true, // despite its name: also run the (sandboxed) page scripts inside frames, so embedded players are covered
       spellcheck: settings().spellcheck, safeDialogs: true, safeDialogsMessage: 'Stop this page from showing more dialogs',
       autoplayPolicy: settings().blockAutoplay ? 'document-user-activation-required' : 'no-user-gesture-required',
     },
   });
-  view.setBackgroundColor('#0c0c11'); // dark until something loads, so new tabs don't flash white
+  view.setBackgroundColor(look().bg); // the theme's color until something loads, so new tabs don't flash white
   tab.view = view;
   tab.sleeping = false;
   wireTab(tab);
   const wc = view.webContents;
   // Websites that don't set a background expect white underneath (like in every other browser); on the dark
   // base they showed black text on near-black. Vanta's own pages keep the dark base.
-  wc.on('did-navigate', (_e, url) => { try { view.setBackgroundColor(/^vanta:/.test(url) ? '#0c0c11' : '#ffffff'); } catch { /* closed */ } });
+  wc.on('did-navigate', (_e, url) => { try { view.setBackgroundColor(/^vanta:/.test(url) ? look().bg : '#ffffff'); } catch { /* closed */ } });
   if (extensions && !tab.partition) { try { extensions.addTab(wc, win); } catch { /* ignore */ } }
   if (tab.muted || mixer.muteAll) wc.setAudioMuted(true);
   const entries = tab.navEntries;
@@ -2272,7 +2592,7 @@ function wakeTab(tab) {
 
 
 function sleepTab(tab) {
-  if (!tab.view || tab.private || tab.devtools || tab.id === activeId || (split && split.includes(tab.id)) || tab.audible) return;
+  if (!tab.view || tab.private || tab.peek || tab.devtools || tab.id === activeId || (split && split.includes(tab.id)) || tab.audible) return;
   if (tab.app && (appById(tab.app) || {}).keepAlive) return; // apps keep running for notifications
   try {
     const nh = tab.view.webContents.navigationHistory;
@@ -2293,6 +2613,89 @@ function tintFor(color) {
   const max = Math.max(...c); const min = Math.min(...c);
   return max < 60 || max - min < 40 ? '' : `#${m[1].toLowerCase()}`;
 }
+// ── boosts: your own look for a website (see boosts.js) ──
+const privateBoosts = {}; // made in a private tab: forgotten when Vanta closes
+const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+function boostHostOf(tab) { return tab && /^https?:/i.test(tab.url) && !isGoogleSignin(tab.url) ? boostHost(getHostname(tab.url)) : ''; }
+function boostOf(tab) {
+  const h = boostHostOf(tab);
+  if (!h) return null;
+  if (tab.private && ownKey(privateBoosts, h)) return privateBoosts[h];
+  return ownKey(data.boosts, h) ? data.boosts[h] : null;
+}
+// Moving a slider changes the look many times a second: only the newest one is drawn, and the old look goes away
+// after the new one is there, so nothing flickers.
+async function paintBoost(tab) {
+  if (tab.boostBusy) return;
+  tab.boostBusy = true;
+  try {
+    for (;;) {
+      if (!tab.view || tab.view.webContents.isDestroyed()) break;
+      const wc = tab.view.webContents; const doc = tab.boostDoc; const css = boostCss(boostOf(tab));
+      if (css === (tab.boostCss || '')) break;
+      const old = tab.boostKey;
+      let key = null;
+      try { if (css) key = await wc.insertCSS(css, { cssOrigin: 'user' }); } catch (e) { if (doc === tab.boostDoc) throw e; }
+      if (doc !== tab.boostDoc) continue; // another page meanwhile
+      tab.boostKey = key; tab.boostCss = css;
+      if (old) await wc.removeInsertedCSS(old);
+    }
+  } catch { /* the tab is closing */ } finally { tab.boostBusy = false; }
+}
+function openBoost(rect) {
+  const t = activeTab(); const host = boostHostOf(t);
+  if (!host || !t.view) { ui.send('ui:toast', 'Open a website first, then boost it'); return; }
+  const r = rect && Number.isFinite(rect.x) && rect.width > 0 ? rect : (() => { const [w] = win.getContentSize(); return { x: w - 200, y: 44, width: 28, height: 28 }; })();
+  openOverlay('boost', { anchor: r, data: { host, boost: boostOf(t) || { ...NO_BOOST }, fonts: Object.entries(BOOST_FONTS).map(([id, f]) => ({ id, name: f.name, css: f.css })), private: t.private } });
+}
+function boostAction(action, b) {
+  const t = activeTab(); const h = boostHostOf(t);
+  if (!h) return;
+  if (action === 'block') { closeOverlay(false); const v = t.view && t.view.getBounds(); if (v) blockElement(t, Math.round(v.width / 2), Math.round(v.height / 2)); return; }
+  if (action !== 'set') return;
+  const c = cleanBoost(b);
+  if (t.private) privateBoosts[h] = c;
+  else { if (plainBoost(c)) delete data.boosts[h]; else data.boosts[h] = c; saveSoon(); }
+  for (const x of tabs) if (boostHostOf(x) === h) paintBoost(x);
+  pushStateSoon();
+}
+
+// ── sites that ask for a name and password in a window of the browser (routers, test sites) ──
+const signins = []; let signinShown = null;
+function endSignin(q, user, pass) {
+  const i = signins.indexOf(q); if (i === -1) return;
+  signins.splice(i, 1);
+  try { if (user == null) q.callback(); else q.callback(user, pass); } catch { /* the page is gone */ }
+}
+function answerSignin(user, pass) { const q = signinShown; signinShown = null; if (q) endSignin(q, user, pass); closeOverlay(true); }
+function dropSignins(tab) {
+  const mine = signins.filter((q) => q.tabId === tab.id);
+  const shown = mine.includes(signinShown);
+  for (const q of mine) endSignin(q, null);
+  if (shown) { signinShown = null; if (overlayMode === 'signin') closeOverlay(false); }
+}
+app.on('login', (e, wc, details, authInfo, callback) => {
+  if (!authInfo || authInfo.isProxy || !wc) return;
+  const tab = tabByWc.get(wc.id);
+  const host = String(authInfo.host || '').toLowerCase();
+  // Only the site you're opening may ask, not a picture or ad from somewhere else on it.
+  if (!tab || ![tab.goingTo, tab.url].some((u) => String(getHostname(u || '') || '').toLowerCase().replace(/^\[|\]$/g, '') === host.replace(/^\[|\]$/g, ''))) return;
+  e.preventDefault();
+  signins.push({ tabId: tab.id, host: authInfo.port && ![80, 443].includes(authInfo.port) ? `${host}:${authInfo.port}` : host, realm: String(authInfo.realm || '').slice(0, 100), secure: /^https:/i.test((details && details.url) || ''), again: !!details && details.firstAuthAttempt === false, callback });
+  askPump();
+});
+
+// ── YouTube tools (preload-youtube.js) ──
+let segments = null;
+const YT_KEYS = { sponsor: 'ytSkipSponsor', selfpromo: 'ytSkipSelfpromo', interaction: 'ytSkipInteraction', intro: 'ytSkipIntro', outro: 'ytSkipOutro' };
+const isYoutube = (u) => /^https:\/\/(www|m)\.youtube\.com\//i.test(u || '');
+function ytConfig() {
+  const s = settings(); const th = theme();
+  return { on: s.ytTools, skip: Object.fromEntries(Object.keys(SKIP_KINDS).map((k) => [k, s.ytTools && s[YT_KEYS[k]]])), hideShorts: s.ytTools && s.ytHideShorts, hideRecs: s.ytTools && s.ytHideRecs, speed: s.ytSpeed, a: th.a, b: th.b };
+}
+function ytChanged() { for (const t of tabs) if (t.view && isYoutube(t.url)) t.view.webContents.send('yt:changed', ytConfig()); }
+function fromYoutube(e) { try { return tabByWc.has(e.sender.id) && e.senderFrame === e.sender.mainFrame && isYoutube(e.senderFrame.url); } catch { return false; } }
+
 function zoomPage(tab, wc, by) {
   tab.zoom = Math.max(0.25, Math.min(5, +(wc.getZoomFactor() + by).toFixed(2)));
   wc.setZoomFactor(tab.zoom);
@@ -2381,6 +2784,10 @@ function wireTab(tab) {
   });
   wc.on('audio-state-changed', (e) => { tab.audible = e.audible; tab.soundAt = Date.now(); pushStateSoon(); refreshMixer(); });
   // A tab you turned down stays turned down on every page and in every player it opens.
+  wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { dropSignins(tab); tab.goingTo = e.url; } });
+  wc.on('did-redirect-navigation', (e) => { if (e.isMainFrame) tab.goingTo = e.url; });
+  wc.once('destroyed', () => dropSignins(tab));
+  wc.on('did-navigate', (_e, url) => { tab.url = url; tab.boostKey = null; tab.boostCss = ''; tab.boostDoc = (tab.boostDoc || 0) + 1; paintBoost(tab); if (overlayMode === 'boost' && tab.id === activeId) closeOverlay(false); });
   const quiet = () => { if (volumeOf(tab) !== 1) mixerPage.setVolume(wc, volumeOf(tab)).catch(() => {}); };
   wc.on('dom-ready', quiet);
   wc.on('did-frame-finish-load', quiet);
@@ -2399,14 +2806,21 @@ function wireTab(tab) {
   wc.on('found-in-page', (_e, r) => {
     if (overlayMode === 'find') overlay.webContents.send('ov:findResult', { active: r.activeMatchOrdinal, total: r.matches });
   });
-  wc.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
-  wc.setWindowOpenHandler(({ url, disposition, features }) => {
+  wc.on('before-input-event', (e, input) => {
+    if (tab.peek && input.type === 'keyDown' && input.key === 'Escape' && !overlayMode && fullscreenTab !== tab.id) { e.preventDefault(); closePeek(); return; }
+    if (handleShortcut(input)) e.preventDefault();
+  });
+  wc.on('did-stop-loading', () => setTimeout(() => takeThumb(tab), 700));
+  wc.setWindowOpenHandler(({ url, disposition, features, postBody }) => {
     if (/^(vanta|file):/i.test(url) && !linkAllowed(url, wc.getURL())) return { action: 'deny' };
     if (/^(mailto|tel|sms):/i.test(url)) { askOpenExternal(url); return { action: 'deny' }; }
     if (!/^(https?|about|data|blob|file|vanta|chrome-extension):/i.test(url)) return { action: 'deny' };
+    if (popupAd(url, wc.getURL(), tab)) return { action: 'deny' };
     if (disposition === 'new-window' && features) {
       return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true, backgroundColor: '#ffffff' } };
     }
+    // Shift+click: look at the link without leaving the page.
+    if (disposition === 'new-window' && !postBody && settings().peek && /^https?:/i.test(url) && openPeek(url, tab)) return { action: 'deny' };
     if (tab.app) {
       // Links out of an app open as normal tabs; the app's own pages (same site) keep its sign-in.
       const a = appById(tab.app);
@@ -2418,7 +2832,7 @@ function wireTab(tab) {
     return { action: 'deny' };
   });
   wc.on('did-create-window', (child) => {
-    popupWindowRules(child, { private: tab.private, partition: tab.partition });
+    popupWindowRules(child, { private: tab.private, partition: tab.partition, tab });
     const id = child.webContents.id; // "Save password?" for a sign-in window is asked on the tab that opened it
     pwPopups.set(id, tab.id);
     child.once('closed', () => pwPopups.delete(id));
@@ -2427,8 +2841,14 @@ function wireTab(tab) {
 }
 // A popup window a site opened (e.g. "Sign in with Google"). It stays linked to the page that opened it,
 // so it can hand the result back. Anything it opens in turn becomes a normal tab.
-function popupWindowRules(child, { private: priv, partition }) {
+function popupWindowRules(child, { private: priv, partition, tab }) {
   const wc = child.webContents;
+  // Ad pop-ups like to open empty first and only then go to the ad.
+  if (tab) {
+    const page = tab.url;
+    const check = (d) => { if (d.isMainFrame !== false && !child.isDestroyed() && popupAd(d.url, page, tab)) child.destroy(); };
+    wc.on('did-start-navigation', check); wc.on('will-redirect', check);
+  }
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) createTab(url, { afterActive: true, private: !!priv, partition: partition || null });
     return { action: 'deny' };
@@ -2521,6 +2941,7 @@ const PRIVATE_LOCK_AFTER = Number(process.env.VANTA_PRIVATE_LOCK_MS) || 60000;
 function lockPrivateTabs() {
   clearTimeout(privateLockTimer);
   if (privateLocked || !settings().lockPrivate || !tabs.some((t) => t.private)) return;
+  if (peek && peek.tab.private) closePeek(false);
   privateLocked = true;
   pwVerifiedUntil = 0; // unlocking always asks again
   if (overlayMode && overlayMode !== 'perm') closeOverlay(false);
@@ -2587,6 +3008,8 @@ function layout() {
     }
   }
   const visible = new Set(panes.map((p) => p.id));
+  const peeking = !!peek && !ft && activeId === peek.from && !(privateLocked && peek.tab.private);
+  if (peeking && peek.shown) visible.add(peek.tab.id);
   for (const tab of tabs) if (!visible.has(tab.id)) detachView(tab);
   let added = false;
   for (const p of panes) {
@@ -2602,16 +3025,21 @@ function layout() {
     dt.view.setBounds({ x: Math.round(d.rect.x), y: Math.round(d.rect.y), width: Math.round(d.rect.width), height: Math.max(0, Math.round(d.rect.height)) });
     roundView(dt.view, true);
   }
+  if (peek && placePeek(peeking, added)) added = true;
   if (overlayMode && added) win.contentView.addChildView(overlay);
   if (extPopup && extPopup.shown && added) win.contentView.addChildView(extPopup.view); // popups sit above the overlay's card
   if (overlayMode === 'perm') overlay.setBounds(askBounds());
-  else if (overlayMode && overlayMode !== 'find' && overlayMode !== 'suggest') overlay.setBounds({ x: 0, y: 0, width: ww, height: wh });
+  else if (overlayMode && overlayMode !== 'find' && overlayMode !== 'suggest' && overlayMode !== 'tabcard') overlay.setBounds({ x: 0, y: 0, width: ww, height: wh });
   ui.send('ui:layout', { panes: panes.map((p) => ({ id: p.id, rect: p.rect, active: p.id === activeId })), locked, split: !!split && !ft, devtools: dtRects.map((d) => ({ id: d.id, rect: d.rect, pane: d.pane })), zoom: ui.getZoomFactor() || 1 });
 }
 
 function activate(id) {
   const tab = getTab(id);
   if (!tab) return;
+  if (peek && id !== peek.from) closePeek(false);
+  if (overlayMode === 'tabcard') closeOverlay(false);
+  const g = groupById(tab.group);
+  if (g && g.collapsed) g.collapsed = false;
   if (split && !split.includes(id)) {
     const i = split.indexOf(activeId);
     split[i === -1 ? 1 : i] = id;
@@ -2624,14 +3052,14 @@ function activate(id) {
   if (!tab.view) wakeTab(tab);
   if (extensions && !tab.partition) { try { extensions.selectTab(tab.view.webContents); } catch { /* ignore */ } }
   layout();
-  if (overlayMode === 'find' || overlayMode === 'suggest' || overlayMode === 'pwfill' || (overlayMode === 'pwsave' && pwSaveState && pwSaveState.tabId !== id) || (overlayMode === 'pwreuse' && pwReuseState && pwReuseState.tabId !== id)) closeOverlay(false);
+  if (overlayMode === 'find' || overlayMode === 'suggest' || overlayMode === 'pwfill' || (switched && overlayMode === 'boost') || (switched && overlayMode === 'signin') || (overlayMode === 'pwsave' && pwSaveState && pwSaveState.tabId !== id) || (overlayMode === 'pwreuse' && pwReuseState && pwReuseState.tabId !== id)) closeOverlay(false);
   focusActive(switched);
   askPump();
   pushStateSoon();
 }
 
 function focusActive(switched = false) {
-  const tab = activeTab();
+  const tab = peek && peek.shown && activeId === peek.from ? peek.tab : activeTab();
   if (!tab || !tab.view) return;
   if (privateLocked && tab.private) { ui.focus(); return; }
   if (tab.url.startsWith(NEWTAB)) { ui.focus(); ui.send('ui:focusOmnibox', switched); }
@@ -2639,14 +3067,17 @@ function focusActive(switched = false) {
 }
 
 function closeTab(id) {
+  if (peek && (peek.tab.id === id || peek.from === id)) closePeek(peek.tab.id === id);
   const i = tabs.findIndex((t) => t.id === id);
   if (i === -1) return;
   const tab = tabs[i];
+  thumbs.delete(id);
+  if (overlayMode === 'tabcard') closeOverlay(false);
   const vi = visibleTabs().indexOf(tab);
   if (!tab.private && !tab.app && !tab.url.startsWith(NEWTAB)) {
     let navEntries = tab.navEntries;
     try { if (tab.view) { const nh = tab.view.webContents.navigationHistory; navEntries = { entries: nh.getAllEntries(), index: nh.getActiveIndex() }; } } catch { /* ignore */ }
-    closedStack.push({ url: tab.url, title: tab.title, index: i, navEntries, pinned: tab.pinned, ws: tab.ws, partition: tab.partition });
+    closedStack.push({ url: tab.url, title: tab.title, index: i, navEntries, pinned: tab.pinned, ws: tab.ws, partition: tab.partition, group: groupById(tab.group) ? { ...groupById(tab.group), collapsed: false } : null });
     if (closedStack.length > 30) closedStack.shift();
   }
   detachView(tab);
@@ -2670,7 +3101,11 @@ function closeTab(id) {
     const vis = visibleTabs();
     if (!vis.length) { createTab(NEWTAB); return; }
     // Closing an app goes back to the tab you were on; closing a tab picks its neighbour.
-    const next = tab.app ? vis.slice().sort((a, b) => b.lastActive - a.lastActive)[0] : vis[Math.min(Math.max(vi, 0), vis.length - 1)];
+    // … and not one that's folded away in a group, if there's another.
+    const near = tab.app ? vis : [...vis.slice(Math.max(vi, 0)), ...vis.slice(0, Math.max(vi, 0)).reverse()];
+    const shown = near.filter((t) => !isFolded(t));
+    const mates = tab.group && !tab.app ? shown.filter((t) => t.group === tab.group) : [];
+    const next = tab.app ? vis.slice().sort((a, b) => b.lastActive - a.lastActive)[0] : mates[0] || shown[0] || near[0];
     activate(next.id);
   } else { layout(); pushStateSoon(); }
 }
@@ -2678,15 +3113,18 @@ function closeTab(id) {
 function reopenTab() {
   const c = closedStack.pop();
   if (!c) return;
-  const t = createTab(c.url, { index: c.index, pinned: c.pinned, lazy: true, ws: c.ws, partition: c.partition });
+  if (c.group && !groupById(c.group.id)) groups.push(c.group); // its group comes back with it
+  const t = createTab(c.url, { index: c.index, pinned: c.pinned, lazy: true, ws: c.ws, partition: c.partition, group: c.group && c.group.id });
   t.navEntries = c.navEntries; t.title = c.title;
   activate(t.id);
 }
 
 // toIndex counts in the tab strip (this workspace's tabs), not in the full list.
-function moveTab(id, toIndex) {
+// group: the group it now belongs to (null: none); left out, that stays as it was.
+function moveTab(id, toIndex, group) {
   const t = getTab(id);
   if (!t) return;
+  if (group !== undefined) t.group = groupById(group) && !t.pinned ? group : null;
   const vis = visibleTabs().filter((x) => x !== t);
   tabs.splice(tabs.indexOf(t), 1);
   const ref = vis[Math.max(0, toIndex)];
@@ -2697,6 +3135,7 @@ function moveTab(id, toIndex) {
 
 function togglePin(tab) {
   tab.pinned = !tab.pinned;
+  tab.group = null;
   const i = tabs.indexOf(tab);
   tabs.splice(i, 1);
   const lastPinned = tabs.reduce((acc, t, idx) => (t.pinned ? idx : acc), -1);
@@ -2719,6 +3158,283 @@ function splitWith(id) {
   if (id === activeId) return;
   split = [activeId, id];
   layout(); pushStateSoon();
+}
+
+// ───────────────────────────── tab groups ─────────────────────────────
+// Tabs that belong together get a name and a color, sit next to each other, and fold away with a click.
+// A tab only knows its group's id (tab.group); a group without tabs is gone.
+let groups = []; // { id, name, color, collapsed }
+const groupById = (id) => (id && groups.find((g) => g.id === id)) || null;
+const groupTabs = (id) => tabs.filter((t) => t.group === id);
+const groupsHere = () => { const here = new Set(visibleTabs().map((t) => t.group)); return groups.filter((g) => here.has(g.id)); };
+const isFolded = (t) => !!(groupById(t.group) || {}).collapsed;
+const cleanGroups = (list) => (Array.isArray(list) ? list : []).filter((g) => g && /^g[a-z0-9]{4,30}$/.test(g.id)).slice(0, 200)
+  .map((g) => ({ id: g.id, name: cleanName(g.name), color: APP_COLORS[g.color] ? g.color : '#8b6cff', collapsed: g.collapsed === true }));
+function tidyGroups() {
+  for (const t of tabs) if (t.group && (t.pinned || t.app || t.peek || !groupById(t.group))) t.group = null;
+  // A group's tabs always sit together, where its first one is.
+  const out = []; const done = new Set();
+  for (const t of tabs) {
+    if (!t.group) out.push(t);
+    else if (!done.has(t.group)) { done.add(t.group); out.push(...groupTabs(t.group)); }
+  }
+  if (out.some((t, i) => tabs[i] !== t)) tabs.splice(0, tabs.length, ...out);
+  groups = groups.filter((g) => done.has(g.id));
+}
+function nextGroupColor() {
+  const used = new Set(groupsHere().map((g) => g.color));
+  const all = Object.keys(APP_COLORS);
+  return all.find((c) => !used.has(c)) || all[groups.length % all.length];
+}
+function newGroup(ids, { name = '', ask = true } = {}) {
+  const mine = ids.map(getTab).filter((t) => t && !t.pinned && !t.app && !t.peek);
+  if (!mine.length) return null;
+  const g = { id: newId('g'), name: cleanName(name), color: nextGroupColor(), collapsed: false };
+  // Where the tab was in a group already, the new one starts right after that group (tidyGroups sees to it).
+  groups.push(g);
+  for (const t of mine) t.group = g.id;
+  pushStateSoon();
+  if (ask) setTimeout(() => { ui.focus(); ui.send('ui:nameGroup', g.id); }, 60); // you can type its name right away
+  return g;
+}
+// "Tidy up": every website with two or more loose tabs becomes a group.
+function groupBySite() {
+  const sites = new Map();
+  for (const t of visibleTabs()) {
+    if (t.pinned || t.group || t.private || !/^https?:/.test(t.url)) continue;
+    const d = getDomain(t.url) || getHostname(t.url);
+    if (d) sites.set(d, [...(sites.get(d) || []), t.id]);
+  }
+  let made = 0;
+  for (const [d, ids] of sites) {
+    const name = d.split('.')[0].replace(/^./, (c) => c.toUpperCase());
+    const old = groupsHere().find((g) => g.name === cleanName(name));
+    if (old) { for (const id of ids) getTab(id).group = old.id; made++; } else if (ids.length > 1) { newGroup(ids, { name, ask: false }); made++; }
+    if (made) tidyGroups();
+  }
+  pushStateSoon();
+  ui.send('ui:toast', made ? `Tabs sorted into ${made} group${made === 1 ? '' : 's'}` : 'Nothing to group: no website has two loose tabs');
+}
+function foldGroup(id) {
+  const g = groupById(id);
+  if (!g) return;
+  g.collapsed = !g.collapsed;
+  const t = activeTab();
+  if (g.collapsed && t && t.group === id) { // the page you're on folds away too: go to the nearest tab outside
+    const vis = visibleTabs(); const i = vis.indexOf(t);
+    const next = [...vis.slice(i), ...vis.slice(0, i).reverse()].find((x) => !isFolded(x));
+    if (next) activate(next.id); else createTab(NEWTAB);
+  }
+  pushStateSoon();
+}
+// before: how many of the strip's other tabs come before the group.
+function moveGroup(id, before) {
+  const mine = groupTabs(id);
+  if (!mine.length || !Number.isInteger(before)) return;
+  const pins = visibleTabs().filter((t) => t.pinned).length;
+  const rest = visibleTabs().filter((t) => t.group !== id);
+  const all = tabs.filter((t) => t.group !== id);
+  const ref = rest[Math.max(pins, before)];
+  const at = ref ? all.indexOf(ref) : rest.length ? all.indexOf(rest[rest.length - 1]) + 1 : all.length;
+  all.splice(at, 0, ...mine);
+  tabs.splice(0, tabs.length, ...all);
+  pushStateSoon();
+}
+const dotIcon = (hex) => { // a round color swatch for native menus
+  const n = 16; const b = Buffer.alloc(n * n * 4); const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const a = Math.max(0, Math.min(1, 5.5 - Math.hypot(x - 7.5, y - 7.5) + 0.5)); const o = (y * n + x) * 4;
+    b[o] = c[2] * a; b[o + 1] = c[1] * a; b[o + 2] = c[0] * a; b[o + 3] = 255 * a;
+  }
+  return nativeImage.createFromBitmap(b, { width: n, height: n });
+};
+function groupMenu(id) {
+  const g = groupById(id);
+  if (!g) return;
+  const sep = { type: 'separator' };
+  const n = groupTabs(id).length;
+  Menu.buildFromTemplate([
+    { label: 'Rename', click: () => { ui.focus(); ui.send('ui:nameGroup', id); } },
+    { label: 'Color', submenu: Object.entries(APP_COLORS).map(([hex, name]) => ({ label: name, icon: dotIcon(hex), type: 'checkbox', checked: g.color === hex, click: () => { g.color = hex; pushStateSoon(); } })) },
+    { label: g.collapsed ? 'Unfold' : 'Fold', click: () => foldGroup(id) },
+    { label: 'New tab in group', click: () => { const mine = groupTabs(id); const last = mine[mine.length - 1]; if (last) createTab(NEWTAB, { index: tabs.indexOf(last) + 1, group: id }); } },
+    ...(data.workspaces.length > 1 ? [{ label: 'Move to workspace', submenu: data.workspaces.filter((w) => w.id !== data.activeWorkspace).map((w) => ({ label: `${w.icon}  ${w.name}`, click: () => {
+      const mine = groupTabs(id);
+      for (const t of mine) moveTabToWorkspace(t.id, w.id);
+      for (const t of mine) t.group = id;
+      if (!groupById(id)) groups.push(g);
+      pushStateSoon();
+    } })) }] : []),
+    sep,
+    { label: 'Ungroup', click: () => { for (const t of groupTabs(id)) t.group = null; pushStateSoon(); } },
+    { label: `Close ${n} tab${n === 1 ? '' : 's'}`, click: () => { for (const t of groupTabs(id)) closeTab(t.id); } },
+  ]).popup({ window: win });
+}
+
+// ───────────────────────────── small pictures of tabs ─────────────────────────────
+// For the preview when you point at a tab and for the overview. Only ever in memory, never of private tabs
+// or of Vanta's own pages (saved passwords, settings).
+const thumbs = new Map(); // tab id → { url, img }
+async function takeThumb(tab) {
+  if (!tab || !tab.view || tab.private || tab.app || tab.peek || tab.shooting || !attached.has(tab.id) || !/^https?:/.test(tab.url)) return;
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || fullscreenTab) return;
+  const url = tab.url;
+  tab.shooting = true;
+  try {
+    const img = await withTimeout(tab.view.webContents.capturePage(), 1500, 'Tab preview');
+    if (!img.isEmpty() && getTab(tab.id) && tab.url === url) {
+      thumbs.delete(tab.id);
+      thumbs.set(tab.id, { url, img: `data:image/jpeg;base64,${img.resize({ width: 480, quality: 'good' }).toJPEG(72).toString('base64')}` });
+      if (thumbs.size > 80) thumbs.delete(thumbs.keys().next().value);
+    }
+  } catch { /* the page went away or has nothing to show */ }
+  tab.shooting = false;
+}
+const thumbOf = (t) => { const x = thumbs.get(t.id); return x && !t.private && x.url === t.url ? x.img : ''; };
+
+let hoverId = null;
+function tabCard(id, rect, tall) {
+  const t = getTab(Number(id));
+  if (!t || !rect || !Number.isFinite(rect.x) || !settings().tabPreviews || extPopup || (overlayMode && overlayMode !== 'tabcard')) return;
+  hoverId = t.id;
+  takeThumb(activeTab()); // you may be about to leave it
+  const f = ui.getZoomFactor() || 1;
+  const locked = privateLocked && t.private;
+  const img = locked || t.id === activeId ? '' : thumbOf(t);
+  const pad = 16; const w = 280 + pad * 2; const h = (img ? 158 : 0) + 66 + 28; // the card plus room for its shadow
+  const [ww, wh] = win.getContentSize();
+  let x = (tall ? rect.x + rect.width + 1 : rect.x + rect.width / 2 - w / 2) * f;
+  let y = (tall ? rect.y - 6 : rect.y + rect.height + 1) * f; // never over the tab itself, or it would take the mouse away from it
+  x = Math.max(-pad * f + 6, Math.min(x, ww - (w - pad) * f - 6)); y = Math.max(0, Math.min(y, wh - h * f));
+  const mem = t.sleeping ? 'Sleeping' : t.muted ? 'Muted' : t.audible ? 'Playing sound' : '';
+  const g = groupById(t.group);
+  openOverlay('tabcard', {
+    title: locked ? 'Private tab (locked)' : t.title || displayUrl(t.url) || 'New Tab', host: locked || t.url.startsWith('vanta:') ? '' : getHostname(t.url) || displayUrl(t.url),
+    img, note: mem, private: t.private, group: g ? { name: g.name, color: g.color } : null, tall,
+  }, { x: Math.round(x), y: Math.round(y), width: Math.round(w * f), height: Math.round(h * f) });
+}
+
+// ───────────────────────────── overview: every tab at a glance ─────────────────────────────
+function overviewData() {
+  const seen = new Set();
+  let twins = 0;
+  const list = tabs.filter((t) => !t.app && !t.peek).map((t) => {
+    const locked = privateLocked && t.private;
+    const twin = !t.private && /^https?:/.test(t.url) && seen.has(`${t.ws} ${t.url}`);
+    seen.add(`${t.ws} ${t.url}`);
+    if (twin && !t.pinned) twins++;
+    return {
+      id: t.id, title: locked ? 'Private tab (locked)' : t.title || displayUrl(t.url) || 'New Tab', url: locked || t.url.startsWith(NEWTAB) ? '' : displayUrl(t.url),
+      favicon: t.private ? null : t.favicon, internal: t.url.startsWith('vanta:'), private: t.private, pinned: t.pinned, sleeping: t.sleeping, audible: t.audible && !t.muted,
+      group: t.group, ws: t.ws, active: t.id === activeId, img: locked ? '' : thumbOf(t), tint: t.private ? '' : t.tint || '',
+    };
+  });
+  return { tabs: list, twins, groups: groups.map((g) => ({ ...g })), workspaces: data.workspaces.map((w) => ({ id: w.id, name: w.name, icon: w.icon, color: w.color })), ws: data.activeWorkspace };
+}
+async function openOverview() {
+  if (overlayMode === 'overview') { closeOverlay(true); return; }
+  if (peek) closePeek(false);
+  await Promise.race([takeThumb(activeTab()), new Promise((r) => setTimeout(r, 220))]);
+  openOverlay('overview', { data: overviewData() });
+}
+function refreshOverview() { if (overlayMode === 'overview' && overlay) overlay.webContents.send('ov:overviewData', overviewData()); }
+function overviewAction(action, arg) {
+  if (overlayMode !== 'overview') return;
+  const t = getTab(Number(arg));
+  const keep = () => { overlayOpenedAt = Date.now(); setTimeout(() => { if (overlayMode === 'overview') { overlayOpenedAt = Date.now(); overlay.webContents.focus(); } }, 80); }; // closing a tab moves the focus; it comes back here
+  if (action === 'go' && t) { closeOverlay(false); activate(t.id); }
+  else if (action === 'close' && t) { overlayOpenedAt = Date.now(); closeTab(t.id); keep(); }
+  else if (action === 'new') { closeOverlay(false); if (wsById(arg)) data.activeWorkspace = arg; createTab(NEWTAB); }
+  else if (action === 'sort') { groupBySite(); keep(); }
+  else if (action === 'twins') {
+    overlayOpenedAt = Date.now();
+    const first = new Map();
+    // Of tabs with the same address, the one you're on or used last stays.
+    for (const x of tabs.filter((y) => !y.app && !y.peek && !y.private && /^https?:/.test(y.url)).sort((a, b) => (b.id === activeId) - (a.id === activeId) || b.pinned - a.pinned || b.lastActive - a.lastActive)) {
+      const k = `${x.ws} ${x.url}`;
+      if (!first.has(k)) first.set(k, x); else if (!x.pinned) closeTab(x.id);
+    }
+    keep();
+  }
+}
+
+// ───────────────────────────── peek: look at a link without leaving the page ─────────────────────────────
+// The page opens in a real tab with all of Vanta's protection, only it floats above the one you're on. Keeping
+// it turns it into a normal tab as it is, without loading it again.
+let peek = null; // { tab, from: tab id, chrome: view with the frame and buttons, shown }
+function openPeek(url, from) {
+  if (!win || !/^https?:/i.test(url)) return false;
+  if (peek) { peek.tab.view.webContents.loadURL(url).catch(() => {}); return true; }
+  if (!from || from.id !== activeId || fullscreenTab) return false;
+  if (overlayMode) closeOverlay(false);
+  const tab = createTab(url, { background: true, peek: true, private: from.private, partition: from.partition, index: tabs.indexOf(from) + 1 });
+  const chrome = new WebContentsView({ webPreferences: { preload: UI_PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  chrome.setBackgroundColor('#00000000');
+  peek = { tab, from: from.id, chrome, shown: false, placed: false };
+  const mine = peek;
+  chrome.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') { e.preventDefault(); closePeek(); } else if (handleShortcut(input)) e.preventDefault(); });
+  chrome.webContents.loadFile(path.join(__dirname, 'ui', 'peek.html'));
+  layout();
+  // The frame opens first, then the page appears in it.
+  setTimeout(() => { if (peek === mine) { peek.shown = true; layout(); focusActive(); } }, settings().motion === false ? 60 : 260);
+  return true;
+}
+const PEEK_BAR = 48;
+function peekRect() {
+  const r = contentRect;
+  const side = Math.max(16, Math.round(r.width * 0.07));
+  const w = Math.min(r.width - side * 2, 1240);
+  return { x: Math.round((r.width - w) / 2), y: 14, width: w, height: Math.max(120, r.height - 28) };
+}
+/** Puts the frame and the page in place. true: something was added on top. */
+function placePeek(on, force) {
+  if (!on) {
+    if (peek.placed) { try { win.contentView.removeChildView(peek.chrome); } catch { /* gone */ } peek.placed = false; }
+    return false;
+  }
+  const c = peekRect(); const r = contentRect; const f = uiScale(); const bar = Math.round(PEEK_BAR * f);
+  let added = false;
+  if (!peek.placed || force) { win.contentView.addChildView(peek.chrome); peek.placed = true; added = true; }
+  peek.chrome.setBounds(r);
+  if (settings().pageFrame !== 'edge' && !focusMode) { try { peek.chrome.setBorderRadius({ sharp: 3, round: 18 }[settings().corners] || 12); } catch { /* square */ } }
+  if (peek.shown && peek.tab.view) {
+    if (added || !attached.has(peek.tab.id)) { win.contentView.addChildView(peek.tab.view); attached.add(peek.tab.id); added = true; }
+    peek.tab.view.setBounds({ x: r.x + c.x + 1, y: r.y + c.y + bar, width: c.width - 2, height: Math.max(0, c.height - bar - 1) });
+    roundView(peek.tab.view, true);
+  }
+  const box = JSON.stringify([c, f]);
+  if (peek.box !== box) { peek.box = box; refreshPeek(true); }
+  return added;
+}
+function refreshPeek() {
+  if (!peek || peek.chrome.webContents.isDestroyed()) return;
+  const t = peek.tab; const f = uiScale(); const c = peekRect();
+  peek.chrome.webContents.send('ov:peekState', {
+    title: t.title || displayUrl(t.url), url: displayUrl(t.url), secure: t.url.startsWith('https:'), loading: t.loading, blocked: t.blocked, favicon: t.private ? null : t.favicon, private: t.private,
+    canGoBack: t.canGoBack, theme: theme(), motion: settings().motion !== false, bar: PEEK_BAR, rect: { x: c.x / f, y: c.y / f, width: c.width / f, height: c.height / f },
+  });
+}
+function dropPeekFrame(p) {
+  try { win.contentView.removeChildView(p.chrome); } catch { /* not shown */ }
+  p.chrome.webContents.close();
+}
+function closePeek(refocus = true) {
+  const p = peek;
+  if (!p) return;
+  peek = null;
+  dropPeekFrame(p);
+  if (getTab(p.tab.id)) closeTab(p.tab.id);
+  if (refocus) focusActive();
+}
+function expandPeek(beside = false) {
+  const p = peek;
+  if (!p) return;
+  peek = null;
+  dropPeekFrame(p);
+  p.tab.peek = false;
+  const from = getTab(p.from);
+  if (from && from.group && from.ws === p.tab.ws) p.tab.group = from.group;
+  if (beside && from) { splitWith(p.tab.id); focusActive(); } else activate(p.tab.id);
 }
 
 // ───────────────────────────── state → UI ─────────────────────────────
@@ -2749,7 +3465,7 @@ const WS_ICONS = ['🏠', '💼', '🎓', '🎮', '🎨', '🛒', '💬', '🎵'
 const appById = (id) => data.apps.find((a) => a.id === id);
 const tabForApp = (id) => tabs.find((t) => t.app === id);
 const wsById = (id) => data.workspaces.find((w) => w.id === id);
-const visibleTabs = () => tabs.filter((t) => !t.app && t.ws === data.activeWorkspace);
+const visibleTabs = () => tabs.filter((t) => !t.app && !t.peek && t.ws === data.activeWorkspace);
 const appPartition = (a) => (a && a.separate ? `persist:vanta-app-${a.id}` : null);
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const cleanName = (n) => String(n == null ? '' : n).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
@@ -2929,7 +3645,7 @@ async function deleteWorkspace(id) {
   const w = wsById(id);
   if (!w || data.workspaces.length < 2) return false;
   const to = data.workspaces.find((x) => x.id !== id);
-  const n = tabs.filter((t) => !t.app && t.ws === id).length;
+  const n = tabs.filter((t) => !t.app && !t.peek && t.ws === id).length;
   const r = await dialog.showMessageBox(win, {
     type: 'question', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
     message: `Delete the workspace “${w.name}”?`, detail: n ? `Its ${n} tab${n === 1 ? '' : 's'} move to “${to.name}”.` : 'It has no tabs.',
@@ -2945,6 +3661,7 @@ function moveTabToWorkspace(tabId, wsId) {
   const t = getTab(tabId);
   if (!t || t.app || !wsById(wsId) || t.ws === wsId) return;
   t.ws = wsId;
+  t.group = null;
   if (split && split.includes(tabId)) split = null;
   if (activeId === tabId) {
     activeId = null;
@@ -2955,7 +3672,7 @@ function moveTabToWorkspace(tabId, wsId) {
 }
 function workspaceMenuData() {
   const cur = wsById(data.activeWorkspace);
-  const count = (id) => tabs.filter((t) => !t.app && t.ws === id).length;
+  const count = (id) => tabs.filter((t) => !t.app && !t.peek && t.ws === id).length;
   menuClicks = new Map();
   const items = menuTree([
     ...data.workspaces.map((w, i) => ({
@@ -2982,17 +3699,20 @@ function pushStateSoon() {
 }
 function pushState() {
   if (!win || ui.isDestroyed()) return;
+  tidyGroups();
+  refreshPeek(); refreshOverview();
   const t = activeTab();
   ui.send('ui:state', {
     privateLocked,
     tabs: visibleTabs().map((x) => (privateLocked && x.private ? {
       id: x.id, title: 'Private tab (locked)', url: '', favicon: null, loading: false, private: true, pinned: x.pinned, audible: false, muted: x.muted,
-      sleeping: false, blocked: 0, inSplit: !!split && split.includes(x.id), locked: true,
+      sleeping: false, blocked: 0, inSplit: !!split && split.includes(x.id), locked: true, group: x.group,
     } : {
       id: x.id, title: x.title || displayUrl(x.url) || 'New Tab', url: x.url, favicon: x.private ? null : x.favicon,
       loading: x.loading, private: x.private, pinned: x.pinned, audible: x.audible, muted: x.muted,
-      sleeping: x.sleeping, blocked: x.blocked, inSplit: !!split && split.includes(x.id),
+      sleeping: x.sleeping, blocked: x.blocked, inSplit: !!split && split.includes(x.id), group: x.group,
     })),
+    groups: groups.map((g) => ({ ...g })),
     activeId,
     active: t && privateLocked && t.private ? {
       url: '', rawUrl: '', canGoBack: false, canGoForward: false, loading: false, private: true, blocked: 0, secure: false, internal: true,
@@ -3001,6 +3721,7 @@ function pushState() {
       url: displayUrl(t.url), rawUrl: t.url, canGoBack: t.canGoBack, canGoForward: t.canGoForward, loading: t.loading,
       private: t.private, blocked: t.blocked, secure: t.url.startsWith('https:'), internal: t.url.startsWith('vanta:'),
       shieldsUp: shieldsUpFor(t.url) && /^https?:/.test(t.url), bookmarked: isBookmarked(t.url),
+      boosted: !!boostCss(boostOf(t)), boostable: !!boostHostOf(t),
       tint: /^https?:/.test(t.url) ? t.tint || '' : '',
       zoom: t.zoom, reader: t.url.startsWith('vanta://reader/'), readerable: !!t.readerable && !!READER_SRC,
     } : null,
@@ -3064,7 +3785,7 @@ async function profileAction(name, arg) {
       writeProfiles({ ...p, last: PROFILE_ID });
       fs.mkdirSync(profileDir(id), { recursive: true });
       // A new profile starts fresh, but on a new tab rather than restoring nothing odd.
-      fs.writeFileSync(path.join(profileDir(id), 'vanta.json'), JSON.stringify({ settings: { accent: Object.keys(ACCENTS)[p.list.length % Object.keys(ACCENTS).length] } }));
+      fs.writeFileSync(path.join(profileDir(id), 'vanta.json'), JSON.stringify({ settings: { accent: ((ids) => ids[p.list.length % ids.length])(Object.keys(ACCENTS).filter((id) => !isSeasonal('accent', id))) } }));
       profilesChanged();
       launchProfile(id);
       return { ok: true, id };
@@ -3150,7 +3871,7 @@ async function openOverlay(mode, payload = {}, bounds = null) {
   const [ww, wh] = win.getContentSize();
   overlay.setBounds(bounds || { x: 0, y: 0, width: ww, height: wh });
   overlay.webContents.send('ov:open', { mode, ...payload });
-  if (!['suggest', 'pwfill', 'pwsave', 'pwreuse', 'perm'].includes(mode)) overlay.webContents.focus();
+  if (!['suggest', 'pwfill', 'pwsave', 'pwreuse', 'perm', 'tabcard'].includes(mode)) overlay.webContents.focus();
 }
 function closeOverlay(refocus = true) {
   if (!overlayMode) return;
@@ -3165,7 +3886,7 @@ function closeOverlay(refocus = true) {
   if (was === 'perm') askShown = null; else setTimeout(askPump, 60); // a waiting question shows once the panel is gone
   if (was === 'extpopup' && extPopup) closeExtPopup();
   if (was === 'prompt' && promptResolve) { const r = promptResolve; promptResolve = null; r(null); }
-  if (refocus && !['suggest', 'pwfill', 'pwsave', 'pwreuse', 'perm'].includes(was)) focusActive();
+  if (refocus && !['suggest', 'pwfill', 'pwsave', 'pwreuse', 'perm', 'tabcard'].includes(was)) focusActive();
 }
 
 function commandList() {
@@ -3177,6 +3898,7 @@ function commandList() {
     { id: 'passwords', label: 'Passwords', icon: 'key', keywords: 'password manager logins accounts autofill vault' },
     { id: 'extensions', label: 'Extensions', icon: 'puzzle', keywords: 'addons plugins chrome web store ublock' },
     { id: 'webStore', label: 'Get extensions from the Chrome Web Store', icon: 'puzzle', keywords: 'addons plugins install' },
+    ...(boostHostOf(t) ? [{ id: 'boost', label: 'Boost this site: your own colors, font and size', hint: 'Alt+B', icon: 'wand', keywords: 'theme restyle color dark font tint customize website arc' }] : []),
     { id: 'pip', label: 'Picture in picture', hint: 'Alt+P', icon: 'pip', keywords: 'video pop out float mini player' },
     { id: 'screenshot', label: 'Take screenshot', hint: 'Ctrl+Shift+X', icon: 'camera', keywords: 'capture snapshot image' },
     { id: 'newTab', label: 'New tab', hint: 'Ctrl+T', icon: 'plus' },
@@ -3191,6 +3913,10 @@ function commandList() {
     { id: 'closeTab', label: 'Close tab', hint: 'Ctrl+W', icon: 'x' },
     { id: 'reopenTab', label: 'Reopen closed tab', hint: 'Ctrl+Shift+T', icon: 'undo' },
     { id: 'duplicateTab', label: 'Duplicate tab', icon: 'copy' },
+    { id: 'overview', label: 'See all tabs', hint: 'Ctrl+Shift+A', icon: 'grid', keywords: 'overview grid tabs search expose thumbnails' },
+    { id: 'groupTab', label: t && t.group ? 'Take tab out of its group' : 'Put tab in a new group', hint: 'Ctrl+Shift+G', icon: 'layers', keywords: 'tab group color folder' },
+    { id: 'groupSites', label: 'Group tabs by website', icon: 'layers', keywords: 'tab groups sort organize tidy clean up automatic' },
+    ...(visibleTabs().some((x) => x.group) ? [{ id: 'ungroupAll', label: 'Ungroup all tabs', icon: 'layers', keywords: 'tab groups remove' }] : []),
     { id: 'pinTab', label: t && t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin' },
     { id: 'muteTab', label: t && t.muted ? 'Unmute tab' : 'Mute tab', icon: 'sound' },
     { id: 'soundManager', label: 'Sound manager', icon: 'sound', keywords: 'volume mixer mute audio music louder quieter' },
@@ -3238,7 +3964,7 @@ function openPalette(initial = '') {
   openOverlay('palette', {
     initial,
     commands: commandList(),
-    tabs: tabs.map((t) => ({ id: t.id, title: t.title || displayUrl(t.url) || 'New Tab', url: displayUrl(t.url), private: t.private })),
+    tabs: tabs.filter((t) => !t.peek).map((t) => ({ id: t.id, title: t.title || displayUrl(t.url) || 'New Tab', url: displayUrl(t.url), private: t.private })),
     bookmarks: allBookmarks().map((b) => ({ url: b.url, title: b.title })),
     history: history.map((h) => ({ url: h.url, title: h.title })),
     activeId,
@@ -3254,6 +3980,9 @@ function shieldsPanelData() {
     shieldsUp: t ? shieldsUpFor(t.url) : true,
     blocked: t ? t.blocked : 0,
     domains,
+    popups: t ? t.popups || 0 : 0,
+    hidden: t ? (data.hiddenParts[getHostname(t.url) || ''] || []).length : 0,
+    listsAt: listsUpdatedAt(), rules: listsInfo.rules || 0,
     settings: settings(),
     stats: data.stats,
     blockerReady: !!blocker,
@@ -3323,10 +4052,16 @@ function navigateActive(url) {
 // ───────────────────────────── commands & shortcuts ─────────────────────────────
 function setSetting(key, value, { trusted = false } = {}) {
   if (!trusted && !validSetting(key, value)) return false;
+  const prev = SEASON_KEYS.includes(key) ? { ...data.settings } : null;
   data.settings[key] = value;
   saveSoon();
   if (key === 'verticalTabs') updateTitleBar();
   if (key === 'spellcheck') for (const ses of hardened) ses.setSpellCheckerEnabled(value);
+  if (key === 'themeBase') data.settings[THEMES[value].light ? 'themeDay' : 'themeNight'] = value;
+  if (key === 'themeSync' && !value) data.settings.themeBase = nativeTheme.shouldUseDarkColors ? data.settings.themeNight : data.settings.themeDay; // nothing jumps when you turn it off
+  if (prev) rememberLook(prev);
+  if (key.startsWith('theme')) themeChanged();
+  if (key.startsWith('yt') || key.startsWith('accent') || key.startsWith('theme')) ytChanged();
   if (key === 'accent' || key === 'accentA' || key === 'accentB') sendTheme();
   if (key === 'uiFont' || LOOK_KEYS.has(key)) applyFontEverywhere();
   if (key === 'density') updateTitleBar();
@@ -3335,15 +4070,7 @@ function setSetting(key, value, { trusted = false } = {}) {
   if (key === 'devtoolsTheme') for (const t of tabs) if (t.devtools) applyDevtoolsTheme(t.devtools.view);
   if (key === 'secureDns') { applySecureDns(); for (const ses of hardened) ses.closeAllConnections().catch(() => {}); }
   if (key === 'annoyances') {
-    // Switch engines: use the cached one for this mode if present, else download.
-    // Use the saved lists for the new mode if there are good ones; otherwise keep blocking with the
-    // current lists until the new ones arrive.
-    const cache = ENGINE_CACHE();
-    const next = fs.existsSync(cache) ? readEngine(cache) : null;
-    if (next) useEngine(next, 'saved');
-    if (!next || Date.now() - (listsUpdatedAt() || 0) > LISTS_MAX_AGE) {
-      updateFilterLists().catch((err) => { ui.send('ui:toast', `Couldn’t get the new filter lists yet: ${err.message}`); scheduleListsUpdate(60e3); });
-    }
+    listsChanged(); // keeps blocking with the current lists until the new set is ready
   }
   if (key === 'forceDark' && win) {
     dialog.showMessageBox(win, { type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1, noLink: true, message: 'Restart Vanta to apply dark mode for websites.' })
@@ -3392,11 +4119,9 @@ function lookCss(wc, url) {
   const isUi = wc === ui;
   const isOverlay = !!overlay && wc === overlay.webContents;
   let css = '';
-  const t = THEMES[s.themeBase] || THEMES.midnight;
-  if (s.themeBase !== 'midnight') {
-    css += `:root { --bg: ${t.bg} !important; --bg2: ${t.bg2} !important; --bg3: ${t.bg3} !important; --bg4: ${t.bg4} !important; --panel: ${t.bg2} !important; --panel2: ${t.bg3} !important;
-      --line: ${t.line} !important; --line2: ${t.line2} !important; --text: ${t.text} !important; --muted: ${t.muted} !important; --dim: ${t.dim} !important; }
-      body { background-color: var(--bg); }
+  const t = look();
+  if (t !== THEMES.midnight) {
+    css += `${themeVars(t)}
       .card { background: color-mix(in srgb, ${t.bg2} 94%, transparent) !important; }\n`;
   }
   if (isUi) {
@@ -3421,7 +4146,7 @@ function lookCss(wc, url) {
         .tab + .tab::before { content: ""; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 1px; background: var(--line2); }
         body.vertical .tab.active { background: var(--bg3) !important; }\n`;
     }
-    const hide = { tbReload: '#b-reload', tbForward: '#b-forward', tbShields: '#shields', tbStar: '#star', tbExtensions: '#b-ext, #ext-actions', tbSplit: '#b-split', tbPalette: '#b-palette', tbVpn: '#b-vpn', tbSound: '#b-sound' };
+    const hide = { tbReload: '#b-reload', tbForward: '#b-forward', tbShields: '#shields', tbStar: '#star', tbExtensions: '#b-ext, #ext-actions', tbSplit: '#b-split', tbPalette: '#b-palette', tbVpn: '#b-vpn', tbSound: '#b-sound', tbBoost: '#boost', tbOverview: '#b-tabs' };
     const hidden = Object.entries(hide).filter(([k]) => s[k] === false).map(([, sel]) => sel);
     if (hidden.length) css += `${hidden.join(', ')} { display: none !important; }\n`;
   }
@@ -3444,12 +4169,22 @@ function applyUiScale() {
 }
 function isVantaSurface(wc) {
   if (!wc || wc.isDestroyed()) return false;
-  if (wc === ui || (overlay && wc === overlay.webContents)) return true;
+  if (wc === ui || (overlay && wc === overlay.webContents) || (peek && wc === peek.chrome.webContents)) return true;
   let url = '';
   try { url = wc.getURL(); } catch { return false; }
   return url.startsWith('vanta://');
 }
-async function applyFont(wc) {
+// One at a time for each page: two at once would both add a stylesheet and only one would ever be taken away.
+const fontTurns = new Map(); // webContents id → the change that's under way
+function applyFont(wc) {
+  if (!wc || wc.isDestroyed()) return Promise.resolve();
+  const id = wc.id;
+  const turn = (fontTurns.get(id) || Promise.resolve()).then(() => applyFontNow(wc)).catch(() => {});
+  fontTurns.set(id, turn);
+  turn.then(() => { if (fontTurns.get(id) === turn) fontTurns.delete(id); });
+  return turn;
+}
+async function applyFontNow(wc) {
   if (!isVantaSurface(wc)) return;
   const id = wc.id;
   const old = fontCssKeys.get(id);
@@ -3519,6 +4254,18 @@ async function removeFont(id) {
 function sendTheme() {
   if (overlay && !overlay.webContents.isDestroyed()) overlay.webContents.send('ov:theme', theme());
 }
+function themeChanged() {
+  sendTheme(); updateTitleBar(); applyFontEverywhere();
+  if (win) win.setBackgroundColor(look().bg);
+  for (const t of tabs) {
+    if (!t.view || !/^vanta:/.test(t.url)) continue;
+    const wc = t.view.webContents;
+    try { t.view.setBackgroundColor(look().bg); } catch { /* closing */ }
+    applyFont(wc).then(() => { if (!wc.isDestroyed() && /^vanta:/.test(wc.getURL())) return wc.executeJavaScript("(document.getElementById('vanta-theme') || { remove() {} }).remove()"); }).catch(() => {}); // the theme it arrived with
+  }
+}
+setInterval(() => { if (win) seasonCheck(); }, !app.isPackaged && process.env.VANTA_DATE ? 300 : 5 * 60e3).unref();
+nativeTheme.on('updated', () => { if (win && settings().themeSync) { themeChanged(); pushStateSoon(); broadcastSettings(); } });
 function broadcastSettings() {
   for (const t of tabs) {
     if (t.view && /^vanta:\/\/(settings|newtab|passwords|history)/.test(t.url)) t.view.webContents.send('settings:changed');
@@ -3543,7 +4290,7 @@ function titleBarHeight() {
 }
 function updateTitleBar() {
   if (!win) return;
-  try { win.setTitleBarOverlay({ height: titleBarHeight(), color: (THEMES[settings().themeBase] || THEMES.midnight).bg }); } catch { /* non-Windows */ }
+  try { win.setTitleBarOverlay({ height: titleBarHeight(), ...titleBarColors() }); } catch { /* non-Windows */ }
 }
 
 async function clearBrowsingData() {
@@ -3555,6 +4302,7 @@ async function clearBrowsingData() {
   if (r.response !== 0) return;
   historyMap.clear();
   closedStack.length = 0;
+  thumbs.clear();
   await tabSes.clearStorageData();
   await tabSes.clearCache();
   saveNow();
@@ -3563,15 +4311,20 @@ async function clearBrowsingData() {
 // Commands that never touch the current page, so they work while a locked private tab is shown.
 const LOCK_SAFE = new Set(['newTab', 'newPrivateTab', 'closeTab', 'nextTab', 'prevTab', 'tabIndex', 'reopenTab', 'settings', 'palette', 'history', 'passwords',
   'downloads', 'focusOmnibox', 'verticalTabs', 'appRail', 'bookmarksBar', 'feedback', 'support', 'newWorkspace', 'dnd', 'checkUpdates', 'installUpdate',
-  'toggleVpn', 'addApp', 'focusMode', 'fullscreen', 'split', 'extensions', 'webStore', 'clearData', 'soundManager']);
+  'toggleVpn', 'addApp', 'focusMode', 'fullscreen', 'split', 'extensions', 'webStore', 'clearData', 'soundManager', 'overview', 'groupSites', 'ungroupAll', 'closePeek', 'expandPeek']);
+// While you peek at a link, these are about that page and not the one behind it.
+const PEEK_CMDS = new Set(['reload', 'hardReload', 'stop', 'back', 'forward', 'zoomIn', 'zoomOut', 'zoomReset', 'print', 'copyCleanLink', 'muteTab', 'screenshot', 'pip']);
 function runCommand(cmd, arg) {
   if (cmd === 'unlockPrivate') { unlockPrivateTabs(); return; }
   if (privateLocked && activeTab() && activeTab().private && !LOCK_SAFE.has(cmd) && !cmd.startsWith('app:') && !cmd.startsWith('ws:')) { unlockPrivateTabs(); return; }
   if (cmd === 'soundManager') { ui.send('ui:openMixer'); return; }
+  if (cmd === 'overview') { openOverview(); return true; }
+  if (peek && (cmd === 'closeTab' || cmd === 'closePeek')) { closePeek(); return true; }
+  if (peek && cmd === 'expandPeek') { expandPeek(); return true; }
   if (cmd === 'reader') { toggleReader(); return; }
   if (cmd === 'feedback') { openFeedback(); return; }
   if (cmd === 'support') { openSupport(); return; }
-  const t = activeTab();
+  const t = peek && PEEK_CMDS.has(cmd) ? peek.tab : activeTab();
   const wc = t && t.view && t.view.webContents;
   if (cmd.startsWith('toggle:')) { const k = cmd.slice(7); setSetting(k, !settings()[k]); if (wc) wc.reload(); return true; }
   if (cmd.startsWith('profile:')) { profileAction('profileOpen', cmd.slice(8)); return true; }
@@ -3615,14 +4368,17 @@ function runCommand(cmd, arg) {
     case 'palette': openPalette(arg || ''); break;
     case 'focusOmnibox': ui.focus(); ui.send('ui:focusOmnibox'); break;
     case 'nextTab': case 'prevTab': {
-      const vis = visibleTabs();
+      const vis = visibleTabs().filter((x) => x === t || !isFolded(x));
       if (!vis.length) break;
       const cur = vis.indexOf(t);
       const i = cur === -1 ? 0 : cur + (cmd === 'nextTab' ? 1 : -1);
       activate(vis[(i + vis.length) % vis.length].id);
       break;
     }
-    case 'tabIndex': { const vis = visibleTabs(); const target = arg === 9 ? vis[vis.length - 1] : vis[arg - 1]; if (target) activate(target.id); break; }
+    case 'groupTab': if (t && !t.pinned && !t.app) { if (t.group) { t.group = null; pushStateSoon(); } else newGroup([t.id]); } break;
+    case 'groupSites': groupBySite(); break;
+    case 'ungroupAll': { const here = new Set(visibleTabs()); for (const x of here) x.group = null; pushStateSoon(); break; }
+    case 'tabIndex': { const vis = visibleTabs().filter((x) => !isFolded(x)); const target = arg === 9 ? vis[vis.length - 1] : vis[arg - 1]; if (target) activate(target.id); break; }
     case 'appRail': {
       const on = !settings().appRail;
       setSetting('appRail', on);
@@ -3663,6 +4419,7 @@ function runCommand(cmd, arg) {
     case 'passwords': openPasswords(); break;
     case 'extensions': openSettings('extensions'); break;
     case 'webStore': createTab(`${WEBSTORE}/category/extensions`, { afterActive: true }); break;
+    case 'boost': if (overlayMode === 'boost') closeOverlay(true); else openBoost(); break;
     case 'pip': if (wc) pictureInPicture(wc); break;
     case 'screenshot': if (t && t.view) screenshotPage(t).catch((e) => ui.send('ui:toast', `Screenshot failed: ${e.message}`)); break;
     default: return false;
@@ -3678,7 +4435,7 @@ function builtinShortcut(input) {
     const map = {
       t: s ? 'reopenTab' : 'newTab', n: s ? 'newPrivateTab' : null, w: s ? null : 'closeTab', l: 'focusOmnibox', k: 'palette',
       r: s ? 'hardReload' : 'reload', f: s ? 'focusMode' : 'find', d: 'bookmark', h: s ? null : 'history', b: s ? 'bookmarksBar' : null, '\\': 'split', '|': 'split',
-      s: s ? 'verticalTabs' : null, e: s ? 'appRail' : null, c: s ? 'copyCleanLink' : null, p: s ? 'palette' : 'print', x: s ? 'screenshot' : null,
+      s: s ? 'verticalTabs' : null, e: s ? 'appRail' : null, c: s ? 'copyCleanLink' : null, a: s ? 'overview' : null, g: s ? 'groupTab' : null, p: s ? 'palette' : 'print', x: s ? 'screenshot' : null,
       '=': 'zoomIn', '+': 'zoomIn', '-': 'zoomOut', '_': 'zoomOut', '0': 'zoomReset',
     };
     if (k === 'tab') return [s ? 'prevTab' : 'nextTab'];
@@ -3691,6 +4448,7 @@ function builtinShortcut(input) {
     if (k === 'arrowleft') return ['back'];
     if (k === 'arrowright') return ['forward'];
     if (k === 'p') return ['pip'];
+    if (k === 'b') return ['boost'];
   }
   if (!c && !a) {
     if (k === 'f5') return [s ? 'hardReload' : 'reload'];
@@ -3814,6 +4572,7 @@ function pageContextMenu(tab, wc, p) {
     const enabled = linkAllowed(p.linkURL, here);
     T.push(
       { label: 'Open link in new tab', enabled, click: () => createTab(p.linkURL, { afterActive: true, background: true, ...opt }) },
+      { label: 'Peek at link', enabled: enabled && /^https?:/i.test(p.linkURL), click: () => openPeek(p.linkURL, tab) },
       { label: 'Open link in split view', enabled, click: () => { const n = createTab(p.linkURL, { afterActive: true, background: true, ...opt }); splitWith(n.id); } },
       { label: 'Open link in private tab', enabled, click: () => createTab(p.linkURL, { afterActive: true, private: true }) },
       { label: 'Copy link', click: () => clipboard.writeText(p.linkURL) },
@@ -3867,6 +4626,7 @@ function pageContextMenu(tab, wc, p) {
     try { extItems = extensions.getContextMenuItems(wc, p); } catch { /* ignore */ }
     if (extItems.length) T.push(...extItems, sep);
   }
+  if (/^https?:/i.test(tab.url) && !tab.peek) T.push({ label: 'Block element…', click: () => blockElement(tab, p.x, p.y) }, { label: 'Boost this site…', click: () => { if (activeTab() === tab) openBoost(); } });
   T.push({ label: 'Inspect', click: () => { const owner = tabByWc.get(wc.id); if (owner) openDevtools(owner); wc.inspectElement(p.x, p.y); } });
   Menu.buildFromTemplate(T).popup({ window: win });
 }
@@ -3882,6 +4642,10 @@ function tabContextMenu(id) {
     { label: 'Duplicate', click: () => createTab(t.url, { index: tabs.indexOf(t) + 1, private: t.private, partition: t.partition }) },
     { label: t.pinned ? 'Unpin' : 'Pin', click: () => togglePin(t) },
     { label: t.muted ? 'Unmute site' : 'Mute site', click: () => muteTab(t, !t.muted) },
+    ...(t.pinned ? [] : [t.group
+      ? { label: 'Take out of group', click: () => { t.group = null; pushStateSoon(); } }
+      : { label: 'Add to new group', click: () => newGroup([id]) },
+    ...(groupsHere().some((g) => g.id !== t.group) ? [{ label: 'Add to group', submenu: groupsHere().filter((g) => g.id !== t.group).map((g) => ({ label: g.name || groupTabs(g.id).length + ' tabs', icon: dotIcon(g.color), click: () => { t.group = g.id; pushStateSoon(); } })) }] : [])]),
     { label: 'Open in split view', enabled: id !== activeId, click: () => splitWith(id) },
     { label: 'Sleep tab (free memory)', enabled: !!t.view && id !== activeId && !t.private, click: () => sleepTab(t) },
     sep,
@@ -3962,6 +4726,7 @@ function mainMenuData() {
     ] },
     { type: 'separator' },
     { label: 'Vertical tabs', icon: 'sidebar', type: 'checkbox', checked: s.verticalTabs, accelerator: 'CmdOrCtrl+Shift+S', click: () => runCommand('verticalTabs') },
+    ...(boostHostOf(t) ? [{ label: 'Boost this site…', icon: 'wand', accelerator: 'Alt+B', click: () => runCommand('boost') }] : []),
     { label: 'Split view', icon: 'split', type: 'checkbox', checked: !!split, accelerator: 'CmdOrCtrl+\\', click: () => runCommand('split') },
     { label: 'Focus mode', icon: 'focus', type: 'checkbox', checked: focusMode, accelerator: 'CmdOrCtrl+Shift+F', click: () => runCommand('focusMode') },
     { label: 'Apps sidebar', icon: 'apps', type: 'checkbox', checked: s.appRail, accelerator: 'CmdOrCtrl+Shift+E', click: () => runCommand('appRail') },
@@ -3979,6 +4744,8 @@ function mainMenuData() {
     { label: 'Search engine', icon: 'globe', hint: (ENGINES[s.searchEngine] || {}).name || '', submenu: Object.entries(ENGINES).map(([k, e]) => ({ label: e.name, type: 'radio', checked: s.searchEngine === k, click: () => setSetting('searchEngine', k) })) },
     {
       label: 'Tabs', icon: 'tab', submenu: [
+        { label: 'See all tabs', icon: 'grid', accelerator: 'Ctrl+Shift+A', click: () => runCommand('overview') },
+        { label: 'Group tabs by website', icon: 'layers', click: () => runCommand('groupSites') },
         { label: 'Restore tabs on startup', type: 'checkbox', checked: s.restoreSession, click: () => setSetting('restoreSession', !s.restoreSession) },
         { label: 'Sleep background tabs after', icon: 'moon', submenu: SLEEP_CHOICES.map((m) => ({ label: m ? `${m} minutes` : 'Never', type: 'radio', checked: s.tabSleepMinutes === m, click: () => setSetting('tabSleepMinutes', m) })) },
         { label: 'Sleep all background tabs now', icon: 'moon', click: () => runCommand('sleepOthers') },
@@ -4690,7 +5457,7 @@ function setupExtensions() {
       if (!t.view) wakeTab(t);
       return [t.view.webContents, win];
     },
-    selectTab: (wc) => { const t = tabByWc.get(wc.id); if (t) activate(t.id); },
+    selectTab: (wc) => { const t = tabByWc.get(wc.id); if (t && !t.peek) activate(t.id); },
     removeTab: (wc) => { const t = tabByWc.get(wc.id); if (t) closeTab(t.id); },
     createWindow: async (details) => {
       [].concat(details.url || NEWTAB).filter(okUrl).forEach((u) => createTab(u));
@@ -5021,13 +5788,16 @@ function settingsSnapshot() {
   return {
     settings: settings(),
     theme: theme(),
-    accents: Object.entries(ACCENTS).map(([id, t]) => ({ id, ...(id === 'custom' ? { ...t, a: settings().accentA, b: settings().accentB } : t) })),
-    themes: Object.entries(THEMES).map(([id, t]) => ({ id, name: t.name, bg: t.bg, bg3: t.bg3, line: t.line2, text: t.text })),
+    season: seasonInfo(),
+    accents: offered('accent', ACCENTS).map(([id, t]) => ({ id, ...(id === 'custom' ? { ...t, a: settings().accentA, b: settings().accentB } : t) })),
+    themeBg: look().bg, themeLight: !!look().light,
+    themes: offered('themeBase', THEMES).map(([id, t]) => ({ id, season: isSeasonal('themeBase', id), name: t.name, bg: t.bg, bg3: t.bg3, line: t.line2, text: t.text, light: !!t.light })),
+    themeNow: lookId(),
     hasWallpaper: !!wallpaperFile(),
     ...fontList(),
     profiles: profilesData(),
     apps: data.apps.map((a) => ({ id: a.id, name: a.name, url: a.url, color: a.color, icon: a.icon, separate: a.separate, notify: a.notify, badge: a.badge, keepAlive: a.keepAlive, open: !!tabForApp(a.id) })),
-    workspaces: data.workspaces.map((w) => ({ ...w, active: w.id === data.activeWorkspace, tabs: tabs.filter((t) => !t.app && t.ws === w.id).length })),
+    workspaces: data.workspaces.map((w) => ({ ...w, active: w.id === data.activeWorkspace, tabs: tabs.filter((t) => !t.app && !t.peek && t.ws === w.id).length })),
     dnsProviders: Object.entries(DNS_PROVIDERS).map(([id, p]) => ({ id, name: p.name })),
     engines: Object.entries(ENGINES).map(([id, e]) => ({ id, name: e.name })),
     bangs: Object.entries(BANGS).map(([k, u]) => ({ bang: `!${k}`, site: getHostname(u) })),
@@ -5040,7 +5810,11 @@ function settingsSnapshot() {
       return { key, origin, permission: PERM_LABELS[permission] || permission, allowed };
     }),
     stats: data.stats,
-    blocker: { ready: !!blocker, updatedAt: listsUpdatedAt(), source: blockerSource, error: listsError },
+    blocker: { ready: !!blocker, updatedAt: listsUpdatedAt(), source: blockerSource, error: listsError, rules: listsInfo.rules || 0, busy: !!listsUpdating },
+    filterLists: LISTS.map((l) => ({ id: l.id, name: l.name, group: l.group, on: listsOn().some((x) => x.id === l.id) })),
+    filters: data.filters,
+    boosts: Object.entries(data.boosts).map(([host, b]) => ({ host, on: b.on, tint: b.tint, dark: b.dark })),
+    hiddenParts: Object.entries(data.hiddenParts).flatMap(([host, list]) => list.map((sel) => ({ host, sel }))),
     safety: {
       lists: threats ? { size: threats.size, updatedAt: threats.updatedAt, updating: !!threats.updating, error: threats.error } : { size: 0 },
       sources: safety.SOURCES.map((s) => s.name),
@@ -5170,6 +5944,32 @@ async function settingsAction(name, arg) {
     case 'wsRename': if (arg && wsById(String(arg.id))) setWorkspace(String(arg.id), 'name', arg.name); return true;
     case 'wsDelete': return { ok: await deleteWorkspace(String(arg)) };
     case 'removeShieldsDown': data.shieldsDown = data.shieldsDown.filter((h) => h !== arg); saveSoon(); pushStateSoon(); return true;
+    case 'wallColors': return setWallColors(arg);
+    case 'filterToggle': {
+      const l = LISTS.find((x) => x.id === String(arg && arg.id));
+      if (!l) return false;
+      data.filters.choice[l.id] = !!arg.on;
+      if (l.group === 'annoy' && arg.on && !settings().annoyances) { data.settings.annoyances = true; for (const x of LISTS) if (x.group === 'annoy') data.filters.choice[x.id] = x.id === l.id; }
+      saveSoon(); broadcastSettings(); listsChanged(); return true;
+    }
+    case 'filterAdd': {
+      let u; try { u = new URL(String(arg || '').trim()); } catch { return { ok: false, error: 'That isn’t a link.' }; }
+      if (u.protocol !== 'https:') return { ok: false, error: 'The link has to start with https://' };
+      if (data.filters.custom.some((c) => c.url === u.href)) return { ok: false, error: 'You already have that list.' };
+      if (data.filters.custom.length >= 20) return { ok: false, error: '20 lists is the most.' };
+      const l = { id: `c${crypto.randomBytes(5).toString('hex')}`, url: u.href, name: `${u.hostname}${u.pathname}`.slice(-60) };
+      const got = await listStore().get({ ...l, urls: [l.url], group: 'custom', every: 0 }, true);
+      if (got.text === null) return { ok: false, error: `Couldn’t use that list (${got.error.split(': ').pop()}).` };
+      const title = /^!\s*Title:\s*(.+)$/mi.exec(got.text.slice(0, 5000));
+      if (title) l.name = title[1].trim().slice(0, 80);
+      data.filters.custom.push(l); saveSoon(); broadcastSettings(); listsChanged(); return { ok: true };
+    }
+    case 'filterRemove': data.filters.custom = data.filters.custom.filter((c) => c.id !== String(arg)); saveSoon(); broadcastSettings(); listsChanged(); return true;
+    case 'filterMine': data.filters.mine = String(arg || '').slice(0, 100000); saveSoon(); broadcastSettings(); listsChanged(); return true;
+    case 'seasonOn': return seasonAction('on');
+    case 'seasonBack': return seasonAction('back');
+    case 'boostRemove': delete data.boosts[String(arg)]; saveSoon(); for (const x of tabs) paintBoost(x); pushStateSoon(); return true;
+    case 'unhidePart': if (arg) unhideParts(String(arg.host), String(arg.sel)); return true;
     case 'clearShieldsDown': data.shieldsDown = []; saveSoon(); pushStateSoon(); return true;
     case 'removeHttpException': httpExceptions.delete(String(arg)); return true;
     case 'exceptionRemove': {
@@ -5193,7 +5993,7 @@ async function settingsAction(name, arg) {
     case 'removeWallpaper': return removeWallpaper();
     case 'resetLook': {
       if (!(await confirm('Reset Vanta’s look?', 'Theme, colors, font, layout, toolbar, new tab page and custom CSS go back to the defaults. Nothing else changes.', 'Reset look'))) return false;
-      for (const k of [...LOOK_KEYS, 'uiFont', 'uiScale', 'verticalTabs', 'bookmarksBar', 'ntpWallpaper', 'ntpDim', 'ntpName', 'ntpClock24', 'ntpGreeting', 'ntpSearch', 'ntpClock', 'ntpTopSites', 'ntpStats', 'ntpTips', 'ntpAurora', 'siteTint']) data.settings[k] = DEFAULT_SETTINGS[k];
+      for (const k of [...LOOK_KEYS, 'uiFont', 'uiScale', 'verticalTabs', 'bookmarksBar', 'ntpWallpaper', 'ntpWallColors', 'ntpDim', 'ntpName', 'ntpClock24', 'ntpGreeting', 'ntpSearch', 'ntpClock', 'ntpTopSites', 'ntpStats', 'ntpTips', 'ntpAurora', 'ntpWeather', 'ntpTodo', 'ntpFocus', 'ntpNotes', 'siteTint']) data.settings[k] = DEFAULT_SETTINGS[k];
       sendTheme(); applyFontEverywhere(); applyUiScale(); updateTitleBar(); layout(); saveSoon(); pushStateSoon(); broadcastSettings();
       return true;
     }
@@ -5253,7 +6053,7 @@ async function settingsAction(name, arg) {
       return true;
     }
     case 'updateFilters': {
-      try { await updateFilterLists(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+      try { await updateFilterLists(true); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
     }
     case 'openPasswords': openPasswords(); return true;
     case 'openWebStore': createTab(`${WEBSTORE}/category/extensions`, { afterActive: true }); return true;
@@ -5294,7 +6094,7 @@ async function settingsAction(name, arg) {
     }
     case 'checkUpdates': checkForUpdates(true); return true;
     case 'installUpdate': installUpdate(); return true;
-    case 'resetStats': data.stats = { blocked: 0, upgraded: 0, paramsStripped: 0, cookiesBlocked: 0 }; saveSoon(); return true;
+    case 'resetStats': data.stats = { blocked: 0, upgraded: 0, paramsStripped: 0, cookiesBlocked: 0, skipped: 0 }; saveSoon(); return true;
     case 'resetSettings': {
       if (!(await confirm('Reset all settings to their defaults?', 'Bookmarks, history and site exceptions are kept.', 'Reset'))) return false;
       const was = settings();
@@ -5302,7 +6102,7 @@ async function settingsAction(name, arg) {
       // These only take effect when applied.
       for (const k of ['secureDns', 'annoyances', 'forceDark']) if (was[k] !== DEFAULT_SETTINGS[k]) setSetting(k, DEFAULT_SETTINGS[k]);
       for (const ses of hardened) ses.setSpellCheckerEnabled(true);
-      updateTitleBar(); sendTheme(); applyFontEverywhere(); applyUiScale(); saveSoon(); pushStateSoon(); refreshShieldsPanel();
+      updateTitleBar(); sendTheme(); applyFontEverywhere(); applyUiScale(); saveSoon(); pushStateSoon(); refreshShieldsPanel(); ytChanged();
       return true;
     }
     default: return false;
@@ -5335,7 +6135,15 @@ function wireIpc() {
   ipcMain.on('ui:newTab', fromUI(() => createTab(NEWTAB)));
   ipcMain.on('ui:activate', fromUI((id) => activate(id)));
   ipcMain.on('ui:close', fromUI((id) => closeTab(id)));
-  ipcMain.on('ui:moveTab', fromUI((id, to) => moveTab(id, to)));
+  ipcMain.on('ui:moveTab', fromUI((id, to, group) => moveTab(id, to, group)));
+  ipcMain.on('ui:moveGroup', fromUI((id, to) => moveGroup(String(id), Number(to))));
+  ipcMain.on('ui:foldGroup', fromUI((id) => foldGroup(String(id))));
+  ipcMain.on('ui:nameGroup', fromUI((id, name) => { const g = groupById(id); if (g) { g.name = cleanName(name); pushStateSoon(); } }));
+  ipcMain.on('ui:groupMenu', fromUI((id) => groupMenu(String(id))));
+  ipcMain.on('ui:tabHover', fromUI((id, rect, tall) => tabCard(id, rect, !!tall)));
+  ipcMain.on('ui:tabLeave', fromUI(() => { hoverId = null; if (overlayMode === 'tabcard') closeOverlay(false); }));
+  ipcMain.on('ov:overview', fromOverlay((action, arg) => overviewAction(String(action), arg)));
+  ipcMain.on('ov:peek', (e, action) => { if (!peek || e.sender !== peek.chrome.webContents) return; if (action === 'expand') expandPeek(); else if (action === 'split') expandPeek(true); else if (action === 'ready') refreshPeek(true); else if (['back', 'reload', 'copyCleanLink'].includes(action)) runCommand(action); else closePeek(); });
   ipcMain.on('ui:command', fromUI((cmd, arg) => runCommand(cmd, arg)));
   ipcMain.on('ui:tabMenu', fromUI((id) => tabContextMenu(id)));
   ipcMain.on('ui:mainMenu', fromUI((rect) => { if (overlayMode === 'menu') closeOverlay(true); else mainMenu(rect); }));
@@ -5485,7 +6293,11 @@ function wireIpc() {
   ipcMain.on('ui:unlockPrivate', fromUI(() => { unlockPrivateTabs(); }));
   ipcMain.on('ui:moveBookmark', fromUI((id, to, into) => moveBookmark(String(id), to == null ? null : Number(to), into ? String(into) : null)));
 
-  ipcMain.on('ov:close', fromOverlay(() => { if (overlayMode === 'pwsave') pwSaveState = null; closeOverlay(true); }));
+  ipcMain.on('ov:signin', fromOverlay((user, pass) => { if (overlayMode === 'signin') answerSignin(String(user || '').slice(0, 1000), String(pass || '').slice(0, 1000)); }));
+  ipcMain.on('ov:boost', fromOverlay((action, b) => { if (overlayMode === 'boost') boostAction(String(action), b); }));
+  ipcMain.on('ui:openBoost', fromUI((rect) => { if (overlayMode === 'boost') closeOverlay(true); else openBoost(rect); }));
+  ipcMain.on('ov:close', fromOverlay(() => {
+    if (overlayMode === 'signin') { answerSignin(null); return; } if (overlayMode === 'pwsave') pwSaveState = null; closeOverlay(true); }));
   ipcMain.on('ov:promptResult', fromOverlay((value) => {
     const r = promptResolve;
     promptResolve = null;
@@ -5502,6 +6314,8 @@ function wireIpc() {
     else if (a.type === 'cmd') { runCommand(a.id); }
   }));
   ipcMain.on('ov:siteShields', fromOverlay(() => runCommand('siteShields')));
+  ipcMain.on('ov:blockElement', fromOverlay(() => { closeOverlay(false); blockElement(activeTab()); }));
+  ipcMain.on('ov:unhideParts', fromOverlay(() => { const t = activeTab(); if (t) unhideParts(getHostname(t.url) || ''); }));
   ipcMain.on('ov:setSetting', fromOverlay((k, v) => { setSetting(k, v); const t = activeTab(); if (t && t.view) t.view.webContents.reload(); }));
   ipcMain.on('ov:find', fromOverlay(({ text, forward, newSearch }) => {
     const t = activeTab();
@@ -5563,7 +6377,7 @@ function wireIpc() {
     // annoyance filters hide it, which left videos black. Vanta answers it with "Reject all".
     const consentHost = /^https:\/\/([a-z0-9-]+\.)?(youtube\.com|consent\.google\.[a-z.]+)(\/|$)/i;
     const consent = settings().annoyances !== false && up && consentHost.test(frameUrl) && (!e.senderFrame || e.senderFrame === e.sender.mainFrame);
-    e.returnValue = { enabled, seed: enabled ? fpSeedFor(top) : 0, gpc: settings().gpc, yt, consent, adScripts: adScriptsFor(e, frameUrl, top) };
+    e.returnValue = { enabled, seed: enabled ? fpSeedFor(top) : 0, gpc: settings().gpc, yt, consent, adScripts: adScriptsFor(e, frameUrl, top), hiding: hidingFor(frameUrl, top) };
   });
 
   ipcMain.handle('page:stats', fromVantaPage(() => {
@@ -5571,10 +6385,12 @@ function wireIpc() {
     return {
       ...data.stats, adblock: s.adblock, blockerReady: !!blocker, theme: theme(),
       ntp: {
+        season: seasonInfo(),
+        widgets: { weather: s.ntpWeather, todo: s.ntpTodo, focus: s.ntpFocus, notes: s.ntpNotes },
         clock: s.ntpClock, topSites: s.ntpTopSites, stats: s.ntpStats, tips: s.ntpTips, aurora: s.ntpAurora,
-        wallpaper: s.ntpWallpaper, wallUrl: s.ntpWallpaper === 'image' ? wallpaperUrl() : '', dim: s.ntpDim,
+        wallpaper: s.ntpWallpaper, wallColors: s.ntpWallColors, wallUrl: s.ntpWallpaper === 'image' ? wallpaperUrl() : '', dim: s.ntpDim,
         name: s.ntpName, motion: s.motion, clock24: s.ntpClock24, greeting: s.ntpGreeting, search: s.ntpSearch,
-        base: (THEMES[s.themeBase] || THEMES.midnight).bg,
+        base: look().bg, light: !!look().light,
       },
     };
   }));
@@ -5679,22 +6495,50 @@ function wireIpc() {
   }));
   // The new tab page's own right-click menu on a shortcut tile.
   // "Customize" panel on the new tab page: wallpaper, darkening, theme and colors, right where you see them.
-  const NTP_CUSTOM_KEYS = new Set(['ntpWallpaper', 'ntpDim', 'themeBase', 'accent', 'ntpAurora']);
+  const NTP_CUSTOM_KEYS = new Set(['ntpWallpaper', 'ntpDim', 'themeBase', 'accent', 'ntpAurora', 'ntpWeather', 'ntpTodo', 'ntpFocus', 'ntpNotes']);
   ipcMain.handle('page:customGet', fromNewTab(() => {
     const s = settings();
     return {
-      wallpaper: s.ntpWallpaper, dim: s.ntpDim, themeBase: s.themeBase, accent: s.accent, aurora: s.ntpAurora !== false, hasImage: !!wallpaperFile(), imageUrl: wallpaperUrl(),
-      themes: Object.entries(THEMES).map(([id, t]) => ({ id, name: t.name, bg: t.bg, bg3: t.bg3 })),
-      accents: Object.entries(ACCENTS).filter(([id]) => id !== 'custom').map(([id, a]) => ({ id, name: a.name, a: a.a, b: a.b })),
+      wallpaper: s.ntpWallpaper, wallColors: s.ntpWallColors, theme: theme(), base: look().bg, light: !!look().light, dim: s.ntpDim, themeBase: lookId(), accent: s.accent, aurora: s.ntpAurora !== false, widgets: { ntpWeather: s.ntpWeather, ntpTodo: s.ntpTodo, ntpFocus: s.ntpFocus, ntpNotes: s.ntpNotes }, hasImage: !!wallpaperFile(), imageUrl: wallpaperUrl(),
+      season: seasonInfo(),
+      themes: offered('themeBase', THEMES).map(([id, t]) => ({ id, season: isSeasonal('themeBase', id), name: t.name, bg: t.bg, bg3: t.bg3 })),
+      accents: offered('accent', ACCENTS).filter(([id]) => id !== 'custom').map(([id, a]) => ({ id, season: isSeasonal('accent', id), name: a.name, a: a.a, b: a.b })),
     };
   }));
   ipcMain.handle('page:customSet', fromNewTab((_e, key, value) => {
     key = String(key);
+    if (key === 'wallColors') return setWallColors(value);
+    if (key === 'season') return ['on', 'back', 'seen'].includes(value) && seasonAction(value);
     if (!NTP_CUSTOM_KEYS.has(key)) return false;
     const ok = setSetting(key, value);
     if (ok) broadcastSettings();
     return ok;
   }));
+  // YouTube tools
+  ipcMain.on('yt:config', (e) => { e.returnValue = fromYoutube(e) ? ytConfig() : null; });
+  ipcMain.handle('yt:segments', (e, id) => {
+    if (!fromYoutube(e) || !Object.values(ytConfig().skip).some(Boolean)) return [];
+    if (!segments) segments = new Segments((u, o) => tabSes.fetch(u, o)); // through the VPN when it's on
+    return segments.get(String(id));
+  });
+  ipcMain.on('yt:set', (e, key, value) => { if (fromYoutube(e) && /^yt(Skip|Hide)/.test(String(key))) setSetting(String(key), value); });
+  ipcMain.on('yt:skipped', (e, s) => { if (fromYoutube(e) && Number.isFinite(s) && s > 0 && s < 7200) { data.stats.skipped = (Number(data.stats.skipped) || 0) + Math.round(s); saveSoon(); } });
+  // Widgets on the new tab page. Private tabs don't show them.
+  const widgets = new Widgets({
+    data: data.widgets, fetch: (u, o) => tabSes.fetch(u, o),
+    save: (w) => { data.widgets = w; saveSoon(); },
+    changed: () => { for (const t of tabs) if (t.view && !t.private && t.url.startsWith(NEWTAB)) t.view.webContents.send('widgets:changed'); },
+    done: (kind) => {
+      const text = kind === 'focus' ? 'Focus time is over. Take a break.' : 'Break’s over. Ready for another one?';
+      if (ui && !ui.isDestroyed()) { ui.send('ui:toast', text); ui.send('ui:sound', 'done'); }
+      if (!settings().dnd && !(win && win.isFocused()) && Notification.isSupported()) { const n = new Notification({ title: 'Focus timer', body: text, silent: true }); n.on('click', () => { if (win) { win.show(); win.focus(); } }); n.show(); }
+    },
+  });
+  const forWidgets = (fn) => fromNewTab((e, ...a) => { const t = tabByWc.get(e.sender.id); return t && !t.private ? fn(...a) : null; });
+  ipcMain.handle('page:widgets', forWidgets(() => widgets.view()));
+  ipcMain.handle('page:widgetAct', forWidgets((name, a) => widgets.act(String(name), a)));
+  ipcMain.handle('page:widgetCity', forWidgets((name) => widgets.setCity(name)));
+  ipcMain.handle('page:widgetWeather', forWidgets(() => widgets.getWeather()));
   ipcMain.handle('page:customUpload', fromNewTab(async () => { const r = await uploadWallpaper(); broadcastSettings(); return r; }));
   ipcMain.on('page:tileAction', fromNewTab((e, action, url) => {
     url = String(url || '');
@@ -6298,10 +7142,12 @@ if (!app.requestSingleInstanceLock()) {
     const restore = settings().restoreSession ? (data.session || []).filter((s) => s && typeof s.url === 'string' && sessionUrl(s.url)) : [];
     if (restore.length) {
       let activeBefore = null;
+      groups = cleanGroups(data.groups);
       restore.forEach((s) => { const t = createTab(sessionUrl(s.url), {
-        pinned: s.pinned, ws: s.ws, lazy: true, background: true, title: s.title,
+        pinned: s.pinned, ws: s.ws, group: s.group, lazy: true, background: true, title: s.title,
         partition: typeof s.partition === 'string' && /^persist:vanta-app-[a-z0-9]+$/.test(s.partition) ? s.partition : null,
       }); if (s.active === true) activeBefore = t.id; });
+      tidyGroups();
       const vis = visibleTabs();
       const last = vis.find((t) => t.id === activeBefore) || vis[vis.length - 1];
       if (last) activate(last.id);
